@@ -65,6 +65,7 @@ export {
   type ModuleCostSummary,
   type CostCalculationInput,
   calculateModuleCost,
+  calculateNestingBoardAreaM2,
 } from './cost';
 
 export {
@@ -159,11 +160,13 @@ export {
   type ExplodedPieceBox,
   type KinematicMechanism,
   type KinematicPieceBox,
+  type AppendCountertopSpatialBoxesInput,
   determinePieceSpatialSize,
   resolveModuleSpatialBoxes,
   calculateExplodedBoxes,
   identifyKinematicMechanisms,
   calculateKinematicBoxes,
+  appendCountertopSpatialBoxes,
 } from './spatial3d';
 
 export {
@@ -216,9 +219,11 @@ export {
   DEFAULT_DEFLECTION_CONFIG,
   type ShelfDeflectionInput,
   type ShelfDeflectionResult,
+  type StructuralSpanWarningsInput,
   calculateShelfDeflection,
   checkPieceDeflection,
   checkModuleShelvesDeflection,
+  evaluateStructuralSpanWarnings,
 } from './deflection';
 
 export {
@@ -227,6 +232,7 @@ export {
   type DeriveGaugesInput,
   deriveAssemblyGauges,
   deriveAuxiliaryGaugePieces,
+  buildAuxiliaryGaugeCutPieces,
 } from './gauges';
 
 export {
@@ -245,6 +251,9 @@ export {
   type JointPriority,
   type RoofType,
   type BackingType,
+  THICK_BACKING_MIN_THICKNESS_MM,
+  DEFAULT_BACKING_THICKNESS_MM,
+  DEFAULT_BACKING_GROOVE_DISTANCE_MM,
   type RearStructuralRails,
   type CarcassDefinition,
   type InteriorBounds,
@@ -361,6 +370,13 @@ export {
   runProjectNesting,
   calculateProjectCost,
 } from './projectConsolidator';
+
+export {
+  mapWallShelvingPiecesToCutSizes,
+  mapWallShelvingHardwareToBom,
+  buildModularGridAndBays,
+  resolveProjectModule,
+} from './moduleResolution';
 
 export * from './dxf';
 export * from './labels';

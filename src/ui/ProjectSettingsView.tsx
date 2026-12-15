@@ -1,7 +1,21 @@
 import { useState, useRef, type ReactElement, type ChangeEvent } from 'react';
-import type { ProjectConfig, Material, EdgeBand, Hardware } from '../model';
+import {
+  type ProjectConfig,
+  type Material,
+  type EdgeBand,
+  type Hardware,
+  DEFAULT_FEATURES_CONFIG,
+} from '../model';
+import { loadDefaultProjectConfigFile } from '../config';
 import { CatalogManagerView } from './CatalogManagerView';
 import { M3ToggleRow } from './M3ToggleRow';
+
+const DEFAULT_SETTINGS_CONFIG: ProjectConfig = loadDefaultProjectConfigFile();
+
+function parseNumericSetting(rawValue: string, fallback: number): number {
+  const parsed = parseFloat(rawValue);
+  return Number.isFinite(parsed) ? Math.max(0, parsed) : fallback;
+}
 
 export interface ProjectSettingsViewProps {
   config: ProjectConfig | null;
@@ -106,13 +120,7 @@ export function ProjectSettingsView({
     onUpdateConfig({
       ...config,
       features: {
-        ...(config.features ?? {
-          enablePieceLabels: true,
-          enableSecondaryContourCuts: false,
-          enableLedInstallations: false,
-          enableElectricalCutouts: false,
-          enableCncExport: false,
-        }),
+        ...(config.features ?? DEFAULT_FEATURES_CONFIG),
         [field]: value,
       },
     });
@@ -295,7 +303,7 @@ export function ProjectSettingsView({
                   type="number"
                   step="0.1"
                   value={config.machining.confirmatThroughDiameterMm}
-                  onChange={(e) => updateMachining('confirmatThroughDiameterMm', parseFloat(e.target.value) || 7.0)}
+                  onChange={(e) => updateMachining('confirmatThroughDiameterMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.machining.confirmatThroughDiameterMm))}
                 />
               </div>
               <div className="input-field">
@@ -305,7 +313,7 @@ export function ProjectSettingsView({
                   type="number"
                   step="0.1"
                   value={config.machining.confirmatCoreDiameterMm}
-                  onChange={(e) => updateMachining('confirmatCoreDiameterMm', parseFloat(e.target.value) || 5.0)}
+                  onChange={(e) => updateMachining('confirmatCoreDiameterMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.machining.confirmatCoreDiameterMm))}
                 />
               </div>
               <div className="input-field">
@@ -315,7 +323,7 @@ export function ProjectSettingsView({
                   type="number"
                   step="1"
                   value={config.machining.confirmatCoreDepthMm}
-                  onChange={(e) => updateMachining('confirmatCoreDepthMm', parseFloat(e.target.value) || 50.0)}
+                  onChange={(e) => updateMachining('confirmatCoreDepthMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.machining.confirmatCoreDepthMm))}
                 />
               </div>
             </div>
@@ -330,7 +338,7 @@ export function ProjectSettingsView({
                   type="number"
                   step="0.5"
                   value={config.machining.minifixPocketDiameterMm}
-                  onChange={(e) => updateMachining('minifixPocketDiameterMm', parseFloat(e.target.value) || 15.0)}
+                  onChange={(e) => updateMachining('minifixPocketDiameterMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.machining.minifixPocketDiameterMm))}
                 />
               </div>
               <div className="input-field">
@@ -340,7 +348,7 @@ export function ProjectSettingsView({
                   type="number"
                   step="0.1"
                   value={config.machining.minifixPocketDepthMm}
-                  onChange={(e) => updateMachining('minifixPocketDepthMm', parseFloat(e.target.value) || 13.5)}
+                  onChange={(e) => updateMachining('minifixPocketDepthMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.machining.minifixPocketDepthMm))}
                 />
               </div>
               <div className="input-field">
@@ -350,7 +358,7 @@ export function ProjectSettingsView({
                   type="number"
                   step="1"
                   value={config.machining.minifixPocketSetbackMm}
-                  onChange={(e) => updateMachining('minifixPocketSetbackMm', parseFloat(e.target.value) || 34.0)}
+                  onChange={(e) => updateMachining('minifixPocketSetbackMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.machining.minifixPocketSetbackMm))}
                 />
               </div>
               <div className="input-field">
@@ -360,7 +368,7 @@ export function ProjectSettingsView({
                   type="number"
                   step="0.5"
                   value={config.machining.minifixBoltDiameterMm}
-                  onChange={(e) => updateMachining('minifixBoltDiameterMm', parseFloat(e.target.value) || 8.0)}
+                  onChange={(e) => updateMachining('minifixBoltDiameterMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.machining.minifixBoltDiameterMm))}
                 />
               </div>
             </div>
@@ -375,7 +383,7 @@ export function ProjectSettingsView({
                   type="number"
                   step="0.5"
                   value={config.machining.dowelFaceDiameterMm}
-                  onChange={(e) => updateMachining('dowelFaceDiameterMm', parseFloat(e.target.value) || 8.0)}
+                  onChange={(e) => updateMachining('dowelFaceDiameterMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.machining.dowelFaceDiameterMm))}
                 />
               </div>
               <div className="input-field">
@@ -385,7 +393,7 @@ export function ProjectSettingsView({
                   type="number"
                   step="1"
                   value={config.machining.dowelFaceDepthMm}
-                  onChange={(e) => updateMachining('dowelFaceDepthMm', parseFloat(e.target.value) || 12.0)}
+                  onChange={(e) => updateMachining('dowelFaceDepthMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.machining.dowelFaceDepthMm))}
                 />
               </div>
               <div className="input-field">
@@ -395,7 +403,7 @@ export function ProjectSettingsView({
                   type="number"
                   step="0.5"
                   value={config.machining.dowelEdgeDiameterMm}
-                  onChange={(e) => updateMachining('dowelEdgeDiameterMm', parseFloat(e.target.value) || 8.0)}
+                  onChange={(e) => updateMachining('dowelEdgeDiameterMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.machining.dowelEdgeDiameterMm))}
                 />
               </div>
               <div className="input-field">
@@ -405,7 +413,7 @@ export function ProjectSettingsView({
                   type="number"
                   step="1"
                   value={config.machining.dowelEdgeDepthMm}
-                  onChange={(e) => updateMachining('dowelEdgeDepthMm', parseFloat(e.target.value) || 25.0)}
+                  onChange={(e) => updateMachining('dowelEdgeDepthMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.machining.dowelEdgeDepthMm))}
                 />
               </div>
             </div>
@@ -420,7 +428,7 @@ export function ProjectSettingsView({
                   type="number"
                   step="1"
                   value={config.machining.hingeCupDiameterMm}
-                  onChange={(e) => updateMachining('hingeCupDiameterMm', parseFloat(e.target.value) || 35.0)}
+                  onChange={(e) => updateMachining('hingeCupDiameterMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.machining.hingeCupDiameterMm))}
                 />
               </div>
               <div className="input-field">
@@ -430,7 +438,7 @@ export function ProjectSettingsView({
                   type="number"
                   step="0.5"
                   value={config.machining.hingeCupDepthMm}
-                  onChange={(e) => updateMachining('hingeCupDepthMm', parseFloat(e.target.value) || 12.0)}
+                  onChange={(e) => updateMachining('hingeCupDepthMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.machining.hingeCupDepthMm))}
                 />
               </div>
               <div className="input-field">
@@ -440,7 +448,7 @@ export function ProjectSettingsView({
                   type="number"
                   step="0.5"
                   value={config.machining.hingeCupEdgeSetbackMm}
-                  onChange={(e) => updateMachining('hingeCupEdgeSetbackMm', parseFloat(e.target.value) || 21.5)}
+                  onChange={(e) => updateMachining('hingeCupEdgeSetbackMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.machining.hingeCupEdgeSetbackMm))}
                 />
               </div>
               <div className="input-field">
@@ -450,7 +458,7 @@ export function ProjectSettingsView({
                   type="number"
                   step="1"
                   value={config.machining.system32FrontSetbackMm}
-                  onChange={(e) => updateMachining('system32FrontSetbackMm', parseFloat(e.target.value) || 37.0)}
+                  onChange={(e) => updateMachining('system32FrontSetbackMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.machining.system32FrontSetbackMm))}
                 />
               </div>
               <div className="input-field">
@@ -460,7 +468,7 @@ export function ProjectSettingsView({
                   type="number"
                   step="1"
                   value={config.machining.jointDrillMarginMm}
-                  onChange={(e) => updateMachining('jointDrillMarginMm', parseFloat(e.target.value) || 50.0)}
+                  onChange={(e) => updateMachining('jointDrillMarginMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.machining.jointDrillMarginMm))}
                 />
               </div>
               <div className="input-field">
@@ -470,7 +478,7 @@ export function ProjectSettingsView({
                   type="number"
                   step="50"
                   value={config.machining.maxSpanWithoutCenterDrillMm}
-                  onChange={(e) => updateMachining('maxSpanWithoutCenterDrillMm', parseFloat(e.target.value) || 600.0)}
+                  onChange={(e) => updateMachining('maxSpanWithoutCenterDrillMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.machining.maxSpanWithoutCenterDrillMm))}
                 />
               </div>
             </div>
@@ -484,8 +492,8 @@ export function ProjectSettingsView({
                   id="slideTelescopic"
                   type="number"
                   step="0.1"
-                  value={config.hardware?.slideClearanceTelescopicMm ?? 25.4}
-                  onChange={(e) => updateHardware('slideClearanceTelescopicMm', parseFloat(e.target.value) || 25.4)}
+                  value={config.hardware?.slideClearanceTelescopicMm ?? DEFAULT_SETTINGS_CONFIG.hardware.slideClearanceTelescopicMm}
+                  onChange={(e) => updateHardware('slideClearanceTelescopicMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.hardware.slideClearanceTelescopicMm))}
                 />
               </div>
               <div className="input-field">
@@ -494,8 +502,8 @@ export function ProjectSettingsView({
                   id="slideUndermount"
                   type="number"
                   step="0.5"
-                  value={config.hardware?.slideClearanceUndermountMm ?? 10.0}
-                  onChange={(e) => updateHardware('slideClearanceUndermountMm', parseFloat(e.target.value) || 10.0)}
+                  value={config.hardware?.slideClearanceUndermountMm ?? DEFAULT_SETTINGS_CONFIG.hardware.slideClearanceUndermountMm}
+                  onChange={(e) => updateHardware('slideClearanceUndermountMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.hardware.slideClearanceUndermountMm))}
                 />
               </div>
               <div className="input-field">
@@ -504,8 +512,8 @@ export function ProjectSettingsView({
                   id="slideMetalBox"
                   type="number"
                   step="0.5"
-                  value={config.hardware?.slideClearanceMetalBoxMm ?? 31.0}
-                  onChange={(e) => updateHardware('slideClearanceMetalBoxMm', parseFloat(e.target.value) || 31.0)}
+                  value={config.hardware?.slideClearanceMetalBoxMm ?? DEFAULT_SETTINGS_CONFIG.hardware.slideClearanceMetalBoxMm}
+                  onChange={(e) => updateHardware('slideClearanceMetalBoxMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.hardware.slideClearanceMetalBoxMm))}
                 />
               </div>
               <div className="input-field">
@@ -514,8 +522,8 @@ export function ProjectSettingsView({
                   id="drawerGap"
                   type="number"
                   step="0.5"
-                  value={config.hardware?.drawerFrontGapMm ?? 3.0}
-                  onChange={(e) => updateHardware('drawerFrontGapMm', parseFloat(e.target.value) || 3.0)}
+                  value={config.hardware?.drawerFrontGapMm ?? DEFAULT_SETTINGS_CONFIG.hardware.drawerFrontGapMm}
+                  onChange={(e) => updateHardware('drawerFrontGapMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.hardware.drawerFrontGapMm))}
                 />
               </div>
               <div className="input-field">
@@ -524,10 +532,9 @@ export function ProjectSettingsView({
                   id="drawerBottomDeductionW"
                   type="number"
                   step="0.5"
-                  value={config.hardware?.drawerBottomScrewedDeductionWidthMm ?? 2.0}
+                  value={config.hardware?.drawerBottomScrewedDeductionWidthMm ?? DEFAULT_SETTINGS_CONFIG.hardware.drawerBottomScrewedDeductionWidthMm}
                   onChange={(e) => {
-                    const v = parseFloat(e.target.value);
-                    updateHardware('drawerBottomScrewedDeductionWidthMm', Number.isNaN(v) ? 2.0 : Math.max(0, v));
+                    updateHardware('drawerBottomScrewedDeductionWidthMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.hardware.drawerBottomScrewedDeductionWidthMm));
                   }}
                 />
               </div>
@@ -537,10 +544,9 @@ export function ProjectSettingsView({
                   id="drawerBottomDeductionD"
                   type="number"
                   step="0.5"
-                  value={config.hardware?.drawerBottomScrewedDeductionDepthMm ?? 2.0}
+                  value={config.hardware?.drawerBottomScrewedDeductionDepthMm ?? DEFAULT_SETTINGS_CONFIG.hardware.drawerBottomScrewedDeductionDepthMm}
                   onChange={(e) => {
-                    const v = parseFloat(e.target.value);
-                    updateHardware('drawerBottomScrewedDeductionDepthMm', Number.isNaN(v) ? 2.0 : Math.max(0, v));
+                    updateHardware('drawerBottomScrewedDeductionDepthMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.hardware.drawerBottomScrewedDeductionDepthMm));
                   }}
                 />
               </div>
@@ -550,8 +556,8 @@ export function ProjectSettingsView({
                   id="doorOverlayReveal"
                   type="number"
                   step="0.5"
-                  value={config.hardware?.doorOverlayRevealMm ?? 1.5}
-                  onChange={(e) => updateHardware('doorOverlayRevealMm', parseFloat(e.target.value) || 1.5)}
+                  value={config.hardware?.doorOverlayRevealMm ?? DEFAULT_SETTINGS_CONFIG.hardware.doorOverlayRevealMm}
+                  onChange={(e) => updateHardware('doorOverlayRevealMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.hardware.doorOverlayRevealMm))}
                 />
               </div>
               <div className="input-field">
@@ -560,8 +566,8 @@ export function ProjectSettingsView({
                   id="doorInsetGap"
                   type="number"
                   step="0.5"
-                  value={config.hardware?.doorInsetGapMm ?? 2.0}
-                  onChange={(e) => updateHardware('doorInsetGapMm', parseFloat(e.target.value) || 2.0)}
+                  value={config.hardware?.doorInsetGapMm ?? DEFAULT_SETTINGS_CONFIG.hardware.doorInsetGapMm}
+                  onChange={(e) => updateHardware('doorInsetGapMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.hardware.doorInsetGapMm))}
                 />
               </div>
               <div className="input-field">
@@ -570,8 +576,8 @@ export function ProjectSettingsView({
                   id="doorHingeMargin"
                   type="number"
                   step="5"
-                  value={config.hardware?.doorHingeMarginMm ?? 100.0}
-                  onChange={(e) => updateHardware('doorHingeMarginMm', parseFloat(e.target.value) || 100.0)}
+                  value={config.hardware?.doorHingeMarginMm ?? DEFAULT_SETTINGS_CONFIG.hardware.doorHingeMarginMm}
+                  onChange={(e) => updateHardware('doorHingeMarginMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.hardware.doorHingeMarginMm))}
                 />
               </div>
               <div className="input-field">
@@ -580,8 +586,8 @@ export function ProjectSettingsView({
                   id="maxDrawerSpan"
                   type="number"
                   step="50"
-                  value={config.hardware?.maxDrawerSpanMm ?? 900.0}
-                  onChange={(e) => updateHardware('maxDrawerSpanMm', parseFloat(e.target.value) || 900.0)}
+                  value={config.hardware?.maxDrawerSpanMm ?? DEFAULT_SETTINGS_CONFIG.hardware.maxDrawerSpanMm}
+                  onChange={(e) => updateHardware('maxDrawerSpanMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.hardware.maxDrawerSpanMm))}
                 />
               </div>
               <div className="input-field">
@@ -590,8 +596,8 @@ export function ProjectSettingsView({
                   id="maxUnreinforcedSpan"
                   type="number"
                   step="50"
-                  value={config.hardware?.maxUnreinforcedSpanMm ?? 900.0}
-                  onChange={(e) => updateHardware('maxUnreinforcedSpanMm', parseFloat(e.target.value) || 900.0)}
+                  value={config.hardware?.maxUnreinforcedSpanMm ?? DEFAULT_SETTINGS_CONFIG.hardware.maxUnreinforcedSpanMm}
+                  onChange={(e) => updateHardware('maxUnreinforcedSpanMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.hardware.maxUnreinforcedSpanMm))}
                 />
               </div>
               <div className="input-field">
@@ -600,10 +606,9 @@ export function ProjectSettingsView({
                   id="backingGrooveTolerance"
                   type="number"
                   step="0.1"
-                  value={config.hardware?.backingGrooveToleranceMm ?? 0.5}
+                  value={config.hardware?.backingGrooveToleranceMm ?? DEFAULT_SETTINGS_CONFIG.hardware.backingGrooveToleranceMm}
                   onChange={(e) => {
-                    const v = parseFloat(e.target.value);
-                    updateHardware('backingGrooveToleranceMm', Number.isNaN(v) ? 0.5 : Math.max(0, v));
+                    updateHardware('backingGrooveToleranceMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.hardware.backingGrooveToleranceMm));
                   }}
                 />
               </div>
@@ -1035,7 +1040,7 @@ export function ProjectSettingsView({
                   type="number"
                   step="10"
                   value={config.deflection.maxDeflectionRatio}
-                  onChange={(e) => updateDeflection('maxDeflectionRatio', parseFloat(e.target.value) || 200)}
+                  onChange={(e) => updateDeflection('maxDeflectionRatio', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.deflection.maxDeflectionRatio))}
                 />
                 <span className="field-hint">Típicamente L/200 para muebles estándar.</span>
               </div>
@@ -1046,7 +1051,7 @@ export function ProjectSettingsView({
                   type="number"
                   step="0.5"
                   value={config.deflection.maxAbsoluteDeflectionMm}
-                  onChange={(e) => updateDeflection('maxAbsoluteDeflectionMm', parseFloat(e.target.value) || 3.0)}
+                  onChange={(e) => updateDeflection('maxAbsoluteDeflectionMm', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.deflection.maxAbsoluteDeflectionMm))}
                 />
               </div>
               <div className="input-field">
@@ -1056,7 +1061,7 @@ export function ProjectSettingsView({
                   type="number"
                   step="5"
                   value={config.deflection.designUniformLoadKgM2}
-                  onChange={(e) => updateDeflection('designUniformLoadKgM2', parseFloat(e.target.value) || 30.0)}
+                  onChange={(e) => updateDeflection('designUniformLoadKgM2', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.deflection.designUniformLoadKgM2))}
                 />
               </div>
             </div>
@@ -1069,8 +1074,10 @@ export function ProjectSettingsView({
                   id="wasteFactor"
                   type="number"
                   step="1"
+                  min="0"
+                  max="100"
                   value={config.cost.wasteFactorPercent}
-                  onChange={(e) => updateCost('wasteFactorPercent', parseFloat(e.target.value) || 10.0)}
+                  onChange={(e) => updateCost('wasteFactorPercent', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.cost.wasteFactorPercent))}
                 />
               </div>
               <div className="input-field">
@@ -1079,8 +1086,9 @@ export function ProjectSettingsView({
                   id="laborRate"
                   type="number"
                   step="10"
+                  min="0"
                   value={config.cost.hourlyLaborRate}
-                  onChange={(e) => updateCost('hourlyLaborRate', parseFloat(e.target.value) || 0.0)}
+                  onChange={(e) => updateCost('hourlyLaborRate', parseNumericSetting(e.target.value, DEFAULT_SETTINGS_CONFIG.cost.hourlyLaborRate))}
                 />
               </div>
             </div>

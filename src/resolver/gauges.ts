@@ -7,6 +7,7 @@ import { createPiece, createRectangularContour } from './piece';
 import { JointGraph } from './joint';
 import { determinePieceSpatialSize } from './spatial3d';
 import type { ResolvedPiece, ResolvedModule } from './resolver';
+import type { ResolvedPieceWithCutSize } from './edgeBand';
 
 export interface SpanOccurrence {
   lowerPieceId: string;
@@ -339,4 +340,38 @@ export function deriveAuxiliaryGaugePieces(
   }
 
   return result;
+}
+
+/**
+ * Converts derived assembly gauges into ResolvedPieceWithCutSize entries ready for CSV/cut list export.
+ */
+export function buildAuxiliaryGaugeCutPieces(
+  gauges: AssemblyGauge[],
+  prefix: string = '',
+  maxPiecesPerSpan: number = 2,
+): ResolvedPieceWithCutSize[] {
+  const auxPieces: ResolvedPieceWithCutSize[] = [];
+  for (const g of gauges) {
+    const stripCount = Math.min(maxPiecesPerSpan, Math.max(1, g.occurrences.length));
+    for (let i = 0; i < stripCount; i++) {
+      const suffix = stripCount > 1 ? `-${i + 1}` : '';
+      auxPieces.push({
+        id: `${prefix}${g.piece.id}${suffix}`,
+        role: g.piece.role,
+        materialId: g.piece.materialId,
+        contour: g.piece.contour,
+        thicknessMm: g.piece.thicknessMm,
+        faces: g.piece.faces,
+        structural: g.piece.structural,
+        referenceFace: g.piece.referenceFace,
+        isAuxiliary: true,
+        positionMm: { x: 0, y: 0, z: 0 },
+        dimensionsMm: { width: g.clearSpanMm, height: g.widthMm },
+        cutDimensionsMm: { width: g.clearSpanMm, height: g.widthMm },
+        cutContour: g.piece.contour,
+        bandedEdges: [],
+      });
+    }
+  }
+  return auxPieces;
 }

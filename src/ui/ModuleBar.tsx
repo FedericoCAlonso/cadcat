@@ -28,10 +28,6 @@ export interface ModuleBarProps {
   onSaveModule?: () => void;
   /** Callback fired to save the entire project. */
   onSaveProject?: () => Promise<void> | void;
-  /** Callback to open the complex subdivided distribution modal ("Especial"). */
-  onOpenDistributionModal?: () => void;
-  /** Whether the active bay in the module is complex subdivided. */
-  isSubdividedBay?: boolean;
 }
 
 /**

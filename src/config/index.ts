@@ -6,6 +6,7 @@ import {
   projectConfigSchema,
   type ProjectConfig,
 } from '../model/projectConfig';
+import { bayContentSchema } from '../model/userTemplate';
 
 export const trackSizeConfigSchema = z.discriminatedUnion('type', [
   z.object({
@@ -38,7 +39,7 @@ export const modularPresetConfigSchema = z.object({
     tracks: z.array(trackSizeConfigSchema),
     dividerThicknessMm: z.number().positive().optional(),
   }).optional(),
-  bays: z.array(z.any()), // BayContent schemas validated at composition level
+  bays: z.array(bayContentSchema),
   defaultMaterials: z.object({
     carcassMaterialId: z.string().min(1),
     frontsMaterialId: z.string().min(1),

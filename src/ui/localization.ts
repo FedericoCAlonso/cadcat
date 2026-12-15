@@ -2,9 +2,9 @@
  * Spanish localization dictionary and formatting helpers for CadCat.
  * Provides workshop and carpentry terminology for UI display.
  */
-import { t, getLocale, setLocale, translateRoleKey, type LocaleCode } from '../locales';
+import { t, translateRoleKey, type LocaleCode } from '../locales';
 
-export { t, getLocale, setLocale, type LocaleCode };
+export { t, type LocaleCode };
 
 /**
  * Translates a piece role to workshop terminology.

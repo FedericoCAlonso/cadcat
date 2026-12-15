@@ -17,6 +17,7 @@ import {
 import { type ResolvedPieceWithCutSize } from './edgeBand';
 import { type AssemblyGauge } from './gauges';
 import { canPieceRotate, resolvePieceGrainAxis } from './piece';
+import { getSeedMaterials } from '../catalog';
 import { type NestingItem, runMultiMaterialGuillotineNesting, type MultiMaterialNestingResult } from '../workers';
 
 export interface ModuleToConsolidate {
@@ -130,7 +131,7 @@ export function consolidateProjectBom(
         const addedMm = eb.lengthMm * qty;
         const existing = edgeBandMap.get(eb.edgeBandId);
         if (existing) {
-          existing.lengthMeters += addedMeters;
+          existing.lengthMeters = Number((existing.lengthMeters + addedMeters).toFixed(3));
           existing.lengthMm += addedMm;
         } else {
           edgeBandMap.set(eb.edgeBandId, {
@@ -261,8 +262,11 @@ export function runProjectNesting(
     items: nestingItems,
     sheetLookup: (matId) => {
       const mat = config.materials.find((m) => m.id === matId) ?? config.materials[0];
-      const sLen = typeof mat?.sheetSizeMm?.length === 'number' ? mat.sheetSizeMm.length : 2800;
-      const sWid = typeof mat?.sheetSizeMm?.width === 'number' ? mat.sheetSizeMm.width : 2070;
+      const seedMat = getSeedMaterials().materials[0];
+      const fallbackLen = typeof seedMat?.sheetSizeMm?.length === 'number' ? seedMat.sheetSizeMm.length : 2800;
+      const fallbackWid = typeof seedMat?.sheetSizeMm?.width === 'number' ? seedMat.sheetSizeMm.width : 2070;
+      const sLen = typeof mat?.sheetSizeMm?.length === 'number' ? mat.sheetSizeMm.length : fallbackLen;
+      const sWid = typeof mat?.sheetSizeMm?.width === 'number' ? mat.sheetSizeMm.width : fallbackWid;
       return {
         materialId: mat?.id ?? matId,
         lengthMm: sLen,

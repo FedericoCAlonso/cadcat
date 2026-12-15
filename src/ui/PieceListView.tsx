@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from 'react';
+import { useState, useMemo, type ReactElement } from 'react';
 import type {
   ResolvedPieceWithCutSize,
   ShelfDeflectionResult,
@@ -154,15 +154,18 @@ export function PieceListView(props: PieceListViewProps): ReactElement {
       return acc + p.bandedEdges.reduce((bAcc, b) => bAcc + b.lengthMm / 1000, 0);
     }, 0) * batchMultiplier;
 
-  const labelPieces: Piece[] =
-    batchMultiplier > 1
-      ? filteredPieces.flatMap((p) =>
-          Array.from({ length: batchMultiplier }, (_, idx) => ({
-            ...(p as unknown as Piece),
-            id: `${p.id}__i${idx + 1}`,
-          })),
-        )
-      : (filteredPieces as unknown as Piece[]);
+  const labelPieces: Piece[] = useMemo(
+    () =>
+      batchMultiplier > 1
+        ? filteredPieces.flatMap((p) =>
+            Array.from({ length: batchMultiplier }, (_, idx) => ({
+              ...(p as unknown as Piece),
+              id: `${p.id}__i${idx + 1}`,
+            })),
+          )
+        : (filteredPieces as unknown as Piece[]),
+    [filteredPieces, batchMultiplier],
+  );
 
   const selectedPiece = pieces.find((p) => p.id === selectedPieceId) ?? null;
 

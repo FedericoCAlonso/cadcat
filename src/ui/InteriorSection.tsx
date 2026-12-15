@@ -41,8 +41,6 @@ export interface InteriorSectionProps {
     bayIndex: number,
     type: 'empty' | 'shelves' | 'drawer-stack' | 'doors' | 'pull-out-tray' | 'bi-fold-closure' | 'subdivided',
   ) => void;
-  /** Callback to open the complex subdivided distribution modal (optional, handled in DistributionSection). */
-  onOpenDistributionModal?: () => void;
   /** Callback to remove a drawer from the active bay. */
   onRemoveDrawer?: (bayIndex: number) => void;
   /** Callback to add a drawer to the active bay. */

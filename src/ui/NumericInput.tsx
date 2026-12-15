@@ -3,6 +3,7 @@ import React, {
   type FocusEvent,
   type KeyboardEvent,
   type ReactElement,
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -76,12 +77,15 @@ export function NumericInput({
   const [isFocused, setIsFocused] = useState<boolean>(false);
   const [textBuffer, setTextBuffer] = useState<string>(String(numericValue));
 
-  const isNumberValid = (num: number | null): boolean => {
-    if (num === null || Number.isNaN(num) || !Number.isFinite(num)) return false;
-    if (typeof min === 'number' && num < min) return false;
-    if (typeof max === 'number' && num > max) return false;
-    return true;
-  };
+  const isNumberValid = useCallback(
+    (num: number | null): boolean => {
+      if (num === null || Number.isNaN(num) || !Number.isFinite(num)) return false;
+      if (typeof min === 'number' && num < min) return false;
+      if (typeof max === 'number' && num > max) return false;
+      return true;
+    },
+    [min, max],
+  );
 
   const lastValidValueRef = useRef<number>(
     isNumberValid(numericValue) ? numericValue : typeof min === 'number' ? min : 0,
@@ -95,7 +99,7 @@ export function NumericInput({
         lastValidValueRef.current = numericValue;
       }
     }
-  }, [numericValue, isFocused]);
+  }, [numericValue, isFocused, isNumberValid]);
 
   const effectiveAllowDecimals = allowDecimals || (Number.isFinite(step) && step % 1 !== 0);
 

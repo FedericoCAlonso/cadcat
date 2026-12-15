@@ -9,6 +9,7 @@ import {
   type CornerTreatment,
   type EdgeProfileKind,
   DEFAULT_TOOLS,
+  DEFAULT_HARDWARE_CONFIG,
 } from '../model';
 import {
   type ResolvedPieceWithCutSize,
@@ -23,6 +24,8 @@ import {
   type MachiningValidationIssue,
   calculatePocketCornerRelief,
   exportPieceToDxf,
+  DEFAULT_BACKING_GROOVE_DISTANCE_MM,
+  DEFAULT_BACKING_THICKNESS_MM,
 } from '../resolver';
 import { triggerBrowserDownload } from './browserDownload';
 
@@ -37,7 +40,6 @@ export type MachiningOpType =
 
 export type DatumCorner = 'bottom-left' | 'top-left' | 'bottom-right' | 'top-right';
 export type RotationDeg = 0 | 90 | 180 | 270;
-export type DimensionMode = 'datum' | 'pitch';
 
 export interface BenchOperationRow {
   id: string;
@@ -91,8 +93,6 @@ export function useMachiningEditorViewModel(props: UseMachiningEditorViewModelPr
   // Advanced Shop View Configurations
   const [datumCorner, setDatumCorner] = useState<DatumCorner>('bottom-left');
   const [rotationDeg, setRotationDeg] = useState<RotationDeg>(0);
-  const [showDimensions, setShowDimensions] = useState<boolean>(true);
-  const [dimensionMode, setDimensionMode] = useState<DimensionMode>('datum');
   const [showGrid, setShowGrid] = useState<boolean>(false);
   const [gridPitch, setGridPitch] = useState<32 | 50>(32);
   const [showProjections, setShowProjections] = useState<boolean>(true);
@@ -152,7 +152,6 @@ export function useMachiningEditorViewModel(props: UseMachiningEditorViewModelPr
   const [cutoutThrough, setCutoutThrough] = useState<boolean>(true);
   const [cutoutCornerRadius, setCutoutCornerRadius] = useState<number>(5);
   const [cutoutCornerTreatment, setCutoutCornerTreatment] = useState<CornerTreatment>('dog-bone');
-  const [cutoutTBoneAxis, setCutoutTBoneAxis] = useState<'x' | 'y'>('x');
 
   // 6. Edge Profile inputs
   const [profileToolId, setProfileToolId] = useState<string>('tool-router-chamfer-45');
@@ -285,11 +284,11 @@ export function useMachiningEditorViewModel(props: UseMachiningEditorViewModelPr
     return generatePieceSnapGuides(pieceWidth, pieceHeight, currentFaceProjections);
   }, [pieceWidth, pieceHeight, currentFaceProjections]);
 
-  // Machining sheet for technical drawing rendering
+  // Machining sheet for technical drawing rendering (derived operations only; custom ops are rendered & listed separately)
   const previewSheet = useMemo(() => {
     if (!piece) return null;
-    return buildPieceMachiningSheet(piece, [], pieceCustomOps);
-  }, [piece, pieceCustomOps]);
+    return buildPieceMachiningSheet(piece, derivedOperations, []);
+  }, [piece, derivedOperations]);
 
   // Interactive pointer move over SVG canvas
   const handlePointerMove = useCallback(
@@ -518,8 +517,8 @@ export function useMachiningEditorViewModel(props: UseMachiningEditorViewModelPr
     onAddOperation,
   ]);
 
-  // Helper for generating corner relief SVG path in canvas coordinates
-  const getPocketCornerReliefPath = useCallback(
+  // Helper for generating corner relief data for SVG rendering
+  const getPocketCornerRelief = useCallback(
     (pocket: {
       xMm: number;
       yMm: number;
@@ -528,7 +527,7 @@ export function useMachiningEditorViewModel(props: UseMachiningEditorViewModelPr
       cornerRadiusMm?: number;
       cornerTreatment?: CornerTreatment;
     }) => {
-      const res = calculatePocketCornerRelief({
+      return calculatePocketCornerRelief({
         xMm: pocket.xMm,
         yMm: pocket.yMm,
         widthMm: pocket.widthMm,
@@ -536,7 +535,6 @@ export function useMachiningEditorViewModel(props: UseMachiningEditorViewModelPr
         cornerRadiusMm: pocket.cornerRadiusMm ?? 0,
         cornerTreatment: pocket.cornerTreatment ?? 'natural-radius',
       });
-      return res.svgPath;
     },
     [],
   );
@@ -593,8 +591,9 @@ export function useMachiningEditorViewModel(props: UseMachiningEditorViewModelPr
       if (!piece) return;
       const defaultMachining = loadDefaultProjectConfigFile().machining;
       const setback = options?.setbackMm ?? config?.hingeCupEdgeSetbackMm ?? defaultMachining.hingeCupEdgeSetbackMm;
-      const topDist = options?.topDistMm ?? 100;
-      const bottomDist = options?.bottomDistMm ?? 100;
+      const defaultHingeMargin = DEFAULT_HARDWARE_CONFIG.doorHingeMarginMm;
+      const topDist = options?.topDistMm ?? defaultHingeMargin;
+      const bottomDist = options?.bottomDistMm ?? defaultHingeMargin;
       const isRight = options?.edge === 'right';
       const xPos = isRight ? pieceWidth - setback : setback;
       const depth = config?.hingeCupDepthMm ?? defaultMachining.hingeCupDepthMm;
@@ -689,8 +688,8 @@ export function useMachiningEditorViewModel(props: UseMachiningEditorViewModelPr
   const applyBackingGroovePreset = useCallback(
     (options?: { offsetMm?: number; widthMm?: number; depthMm?: number; axis?: 'x' | 'y' }) => {
       if (!piece) return;
-      const offset = options?.offsetMm ?? 15;
-      const width = options?.widthMm ?? 4;
+      const offset = options?.offsetMm ?? DEFAULT_BACKING_GROOVE_DISTANCE_MM;
+      const width = options?.widthMm ?? DEFAULT_BACKING_THICKNESS_MM + 1;
       const depth = options?.depthMm ?? 8;
       const axis = options?.axis ?? 'y';
 
@@ -806,6 +805,15 @@ export function useMachiningEditorViewModel(props: UseMachiningEditorViewModelPr
     return rows;
   }, [piece, previewSheet, faceType, pieceCustomOps, toDatumCoords, pieceWidth, pieceHeight]);
 
+  const handleRemoveOperation = useCallback(
+    (opId: string) => {
+      if (piece) {
+        onRemoveOperation(piece.id, opId);
+      }
+    },
+    [piece, onRemoveOperation],
+  );
+
   return {
     piece,
     handleExportDxf,
@@ -892,8 +900,6 @@ export function useMachiningEditorViewModel(props: UseMachiningEditorViewModelPr
     setCutoutCornerRadius,
     cutoutCornerTreatment,
     setCutoutCornerTreatment,
-    cutoutTBoneAxis,
-    setCutoutTBoneAxis,
     // Edge Profile state
     profileToolId,
     handleSelectProfileTool,
@@ -934,7 +940,7 @@ export function useMachiningEditorViewModel(props: UseMachiningEditorViewModelPr
     pieceCustomOps,
     previewSheet,
     validationIssues,
-    getPocketCornerReliefPath,
+    getPocketCornerRelief,
     // Advanced Shop View Configuration State & Handlers
     datumCorner,
     setDatumCorner,
@@ -943,10 +949,6 @@ export function useMachiningEditorViewModel(props: UseMachiningEditorViewModelPr
     setRotationDeg,
     handleRotateClockwise,
     handleRotateReset,
-    showDimensions,
-    setShowDimensions,
-    dimensionMode,
-    setDimensionMode,
     showGrid,
     setShowGrid,
     gridPitch,
@@ -966,7 +968,7 @@ export function useMachiningEditorViewModel(props: UseMachiningEditorViewModelPr
     benchOperationsTable,
     // Action handlers
     handleAddOperation,
-    handleRemoveOperation: (opId: string) => piece && onRemoveOperation(piece.id, opId),
+    handleRemoveOperation,
     onClose,
   };
 }

@@ -183,3 +183,53 @@ export function checkModuleShelvesDeflection(
 
   return results;
 }
+
+export interface StructuralSpanWarningsInput {
+  bays: Array<{ type: string }>;
+  bayBoxes?: Array<{ width: number }>;
+  widthMm: number;
+  carcassThicknessMm: number;
+  gridType: '1-bay' | '2-bays-vertical' | '3-bays-vertical' | '2-bays-horizontal';
+  roofType: 'solid-panel' | 'front-back-rails' | 'none';
+  maxDrawerSpanMm?: number;
+  maxUnreinforcedSpanMm?: number;
+}
+
+/**
+ * Evaluates structural span warnings for wide drawer bays and unreinforced top panels.
+ */
+export function evaluateStructuralSpanWarnings(input: StructuralSpanWarningsInput): string[] {
+  const warnings: string[] = [];
+  const maxDrawerSpan =
+    input.maxDrawerSpanMm ?? defaultProjectConfigJson.hardware.maxDrawerSpanMm ?? 900;
+  const maxUnreinforcedSpan =
+    input.maxUnreinforcedSpanMm ?? defaultProjectConfigJson.hardware.maxUnreinforcedSpanMm ?? 900;
+  const fallbackBayWidth = Math.max(0, input.widthMm - 2 * input.carcassThicknessMm);
+
+  for (let i = 0; i < input.bays.length; i++) {
+    const b = input.bays[i];
+    if (b?.type === 'drawer-stack') {
+      const bayBox = input.bayBoxes?.[i];
+      const bayW = bayBox ? bayBox.width : fallbackBayWidth;
+      if (bayW > maxDrawerSpan) {
+        warnings.push(
+          `El vano ${i + 1} para cajonera (${Math.round(bayW)} mm) supera el límite recomendado de ${maxDrawerSpan} mm. Riesgo de deformación y atascamiento de correderas. Se recomienda dividir el módulo en 2 columnas con un divisor vertical.`,
+        );
+      }
+    }
+  }
+
+  const hasVerticalPartition =
+    input.gridType === '2-bays-vertical' || input.gridType === '3-bays-vertical';
+  if (
+    !hasVerticalPartition &&
+    input.widthMm > maxUnreinforcedSpan &&
+    (input.roofType === 'solid-panel' || input.roofType === 'front-back-rails')
+  ) {
+    warnings.push(
+      `La luz libre del mueble (${input.widthMm} mm) supera el máximo sugerido sin refuerzo vertical (${maxUnreinforcedSpan} mm). Se recomienda agregar un divisor intermedio o faja vertical de amarre para evitar el pandeo de la tapa.`,
+    );
+  }
+
+  return warnings;
+}

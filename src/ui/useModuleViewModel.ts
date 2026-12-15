@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   type Material,
   type EdgeBand,
@@ -29,25 +29,16 @@ import {
   loadMaterialsFromDb,
   loadEdgeBandsFromDb,
   loadHardwareFromDb,
-  saveMaterialToDb,
-  deleteMaterialFromDb,
-  saveEdgeBandToDb,
-  deleteEdgeBandFromDb,
-  saveHardwareToDb,
-  deleteHardwareFromDb,
-  resetCatalogsToSeed,
   loadUserTemplatesFromDb,
   saveUserTemplateToDb,
   deleteUserTemplateFromDb,
   saveItem,
-  loadItem,
   loadProjectConfigFromDb,
   saveProjectConfigToDb,
   getDefaultProjectConfig,
   importProjectConfigJson,
   DEFAULT_PROJECT_ID,
   saveProjectToDb,
-  loadProjectFromDb,
   loadAllProjectsFromDb,
   parseBackupBundleJson,
   importBackupBundleToDb,
@@ -55,6 +46,8 @@ import {
 import { DEFAULT_UI_CONFIG } from '../config';
 import { useOneHandDevice } from './useOneHandDevice';
 import { useModuleExports } from './viewmodel/useModuleExports';
+import { useCatalogCrud } from './viewmodel/useCatalogCrud';
+import { useWallShelvesState } from './viewmodel/useWallShelvesState';
 import { getSeedMaterials, getSeedEdgeBands, getSeedHardware } from '../catalog';
 import {
   generateBillOfMaterials,
@@ -62,13 +55,11 @@ import {
   JointGraph,
   type ResolvedPieceWithCutSize,
   type BillOfMaterials,
-  type BOMHardwareItem,
   type ModuleCostSummary,
   type TemplateDefinition,
   BASE_EMPTY_TEMPLATE,
   WALL_SHELVING_TEMPLATE,
   createUserTemplateDefinition,
-  getTemplateById,
   resolveModuleSpatialBoxes,
   type SpatialPieceBox,
   type ModuleSpatialBounds,
@@ -79,6 +70,7 @@ import {
   type PieceMachiningSheet,
   checkModuleShelvesDeflection,
   type ShelfDeflectionResult,
+  evaluateStructuralSpanWarnings,
   generateAssemblySheet,
   type AssemblySheet,
   type JointPriority,
@@ -91,7 +83,6 @@ import {
   type DrawerType,
   type DrawerBottomMount,
   type DoorMountType,
-  type BayGridDefinition,
   type BayBoundingBox,
   type TrackSize,
   type ModularModuleDefinition,
@@ -107,14 +98,15 @@ import {
   type OverhangMode,
   type WallShelvingDefinition,
   type WallShelvingOutput,
-  type WallShelvingHardwareItem,
-  buildWallShelving,
-  calculatePieceCutSize,
-  createRectangularContour,
   buildModularModule,
   type CountertopCalculationResult,
   calculateCountertop,
   adaptCabinetForEquipment,
+  appendCountertopSpatialBoxes,
+  mapWallShelvingPiecesToCutSizes,
+  mapWallShelvingHardwareToBom,
+  buildModularGridAndBays,
+  resolveProjectModule,
   type ConsolidatedPiece,
   type ModuleToConsolidate,
   consolidateProjectPieces,
@@ -124,10 +116,9 @@ import {
   calculateCommercialQuote,
   type CommercialQuoteResult,
   type QuoteModuleDescriptor,
-  type AssemblyGauge,
-  deriveAssemblyGauges,
   MODULAR_PRESETS,
   defaultModularPresetRegistry,
+  DEFAULT_BACKING_GROOVE_DISTANCE_MM,
 } from '../resolver';
 
 export interface ModuleViewModelState {
@@ -162,7 +153,6 @@ export interface ModuleViewModelState {
   selectedMachiningPieceId: string | null;
   assemblySheet: AssemblySheet | null;
   shelfDeflections: Map<string, ShelfDeflectionResult>;
-  shelfDeflectionWarnings: ShelfDeflectionResult[];
   projectConfig: ProjectConfig | null;
   // Modular builder state
   isCustomModular: boolean;
@@ -196,12 +186,6 @@ export interface ModuleViewModelState {
   setActiveBayIndex: (idx: number) => void;
   setBayContentType: (bayIndex: number, type: 'empty' | 'shelves' | 'drawer-stack' | 'doors' | 'pull-out-tray' | 'bi-fold-closure' | 'subdivided') => void;
   setBayContent: (bayIndex: number, content: BayContent) => void;
-  setSubdividedAxis: (bayIndex: number, axis: 'horizontal' | 'vertical') => void;
-  setSubdividedTracks: (bayIndex: number, tracks: TrackSize[]) => void;
-  setSubdividedThickness: (bayIndex: number, thicknessMm: number) => void;
-  setSubdividedJointType: (bayIndex: number, jointType: 'dado-groove' | 'confirmat') => void;
-  setSubdividedMaterialId: (bayIndex: number, materialId: string) => void;
-  setSubdividedCellContent: (bayIndex: number, cellIndex: number, content: BayContent) => void;
   addShelf: (bayIndex: number) => void;
   removeShelf: (bayIndex: number) => void;
   setShelfType: (bayIndex: number, type: 'adjustable' | 'fixed') => void;
@@ -218,7 +202,6 @@ export interface ModuleViewModelState {
   setDrawerSlideClearance: (bayIndex: number, clearanceMm: number) => void;
   setDrawerDistributionPreset: (bayIndex: number, preset: 'equal' | 'cutlery-top' | 'custom', topHeightMm?: number) => void;
   setDrawerTopHeight: (bayIndex: number, heightMm: number) => void;
-  setDrawerTrack: (bayIndex: number, trackIndex: number, track: TrackSize) => void;
   setDrawerTracks: (bayIndex: number, tracks: TrackSize[]) => void;
   setDrawerGap: (bayIndex: number, gapMm: number) => void;
   setDrawerTransoms: (bayIndex: number, hasTransoms: boolean) => void;
@@ -251,7 +234,6 @@ export interface ModuleViewModelState {
   setBackingsMaterialId: (id: string) => void;
   setJointStrategy: (strategy: JointStrategy) => void;
   saveModule: () => Promise<void>;
-  loadModule: (id: string) => Promise<void>;
   exportCsv: () => void;
   exportPdf: () => void;
   exportMachiningPdf: (pieceId?: string) => void;
@@ -376,263 +358,12 @@ export interface ModuleViewModelState {
   updateProjectModuleName: (moduleId: string, name: string) => void;
   setActiveModule: (moduleId: string) => void;
   saveProject: () => Promise<void>;
-  loadProject: (id: string) => Promise<void>;
   consolidatedPieces: ConsolidatedPiece[];
   consolidatedBom: BillOfMaterials | null;
   consolidatedCost: ModuleCostSummary | null;
 }
 
-/**
- * Maps wall shelving output pieces to resolved cut-size pieces with 3D positions and banded edges.
- */
-function mapWallShelvingPiecesToCutSizes(
-  output: WallShelvingOutput,
-  edgeBands: EdgeBand[],
-): ResolvedPieceWithCutSize[] {
-  const positions = output.placementTree.resolvePositions();
-  return output.module.pieces.map((p) => {
-    const cut = calculatePieceCutSize(p, edgeBands);
-    const pos = positions.get(p.id) ?? { x: 0, y: 0, z: 0 };
-    const bandedList = [
-      cut.bandedEdges.bottom,
-      cut.bandedEdges.right,
-      cut.bandedEdges.top,
-      cut.bandedEdges.left,
-    ].filter((b): b is NonNullable<typeof b> => Boolean(b));
-
-    return {
-      ...p,
-      positionMm: pos,
-      dimensionsMm: {
-        width: p.contour.points[1]!.x,
-        height: p.contour.points[2]!.y,
-      },
-      cutDimensionsMm: cut.cutDimensionsMm,
-      cutContour: createRectangularContour(cut.cutDimensionsMm.width, cut.cutDimensionsMm.height),
-      bandedEdges: bandedList,
-    };
-  });
-}
-
-/**
- * Maps wall shelving hardware items (brackets, anchors, screws) to standard BOMHardwareItem entries.
- */
-function mapWallShelvingHardwareToBom(items: WallShelvingHardwareItem[]): BOMHardwareItem[] {
-  return items.map((hw) => ({
-    hardwareId: hw.id,
-    name: hw.name,
-    jointKind: hw.id === 'hw-shelf-screws' ? 'wood-screw' : 'bracket',
-    count: hw.quantity,
-  }));
-}
-
-/**
- * Builds the bay grid definition and normalized bay array from gridType, tracks, and bays.
- */
-function buildModularGridAndBays(
-  gridType: '1-bay' | '2-bays-vertical' | '3-bays-vertical' | '2-bays-horizontal' | undefined,
-  bayTracks: TrackSize[] | undefined,
-  bays: BayContent[] | undefined,
-): { grid: BayGridDefinition | undefined; normalizedBays: BayContent[] } {
-  const isHorizontalAxis = gridType !== '2-bays-horizontal';
-  const activeTracks =
-    bayTracks && bayTracks.length > 1
-      ? bayTracks
-      : gridType === '2-bays-vertical' || gridType === '2-bays-horizontal'
-      ? [
-          { type: 'fractional' as const, valueFr: 1 },
-          { type: 'fractional' as const, valueFr: 1 },
-        ]
-      : gridType === '3-bays-vertical'
-      ? [
-          { type: 'fractional' as const, valueFr: 1 },
-          { type: 'fractional' as const, valueFr: 1 },
-          { type: 'fractional' as const, valueFr: 1 },
-        ]
-      : undefined;
-
-  const grid: BayGridDefinition | undefined =
-    activeTracks && activeTracks.length > 1 && gridType && gridType !== '1-bay'
-      ? {
-          axis: isHorizontalAxis ? 'horizontal' : 'vertical',
-          tracks: activeTracks,
-        }
-      : undefined;
-
-  const expectedBayCount = grid ? grid.tracks.length : 1;
-  const sourceBays = bays ?? [];
-  const normalizedBays: BayContent[] = [];
-  for (let i = 0; i < expectedBayCount; i++) {
-    normalizedBays.push(sourceBays[i] ?? { type: 'empty' });
-  }
-  return { grid, normalizedBays };
-}
-
-/**
- * Resolves cut pieces, BOM, and assembly gauges for an inactive module in the project.
- */
-function resolveInactiveModule(
-  item: ProjectModuleItem,
-  materials: Material[],
-  edgeBands: EdgeBand[],
-  projectConfig?: ProjectConfig | null,
-  userTemplates: UserTemplate[] = [],
-): { pieces: ResolvedPieceWithCutSize[]; bom: BillOfMaterials; gauges: AssemblyGauge[] } {
-  try {
-    const activeMat = materials.find((m) => m.id === item.selectedMaterialId) ?? materials[0];
-    if (!activeMat) {
-      return { pieces: [], bom: { moduleId: item.id, totalPieceCount: 0, totalCutAreaM2: 0, totalEdgeBandMeters: 0, totalHardwareCount: 0, pieces: [], hardware: [], edgeBands: [] }, gauges: [] };
-    }
-
-    if (item.templateId === 'wall-shelves') {
-      const wsDefaults = DEFAULT_UI_CONFIG.defaultWallShelvesSettings;
-      const ws = item.wallShelves;
-      const output = buildWallShelving({
-        id: item.id,
-        widthMm: item.width,
-        depthMm: item.depth,
-        thicknessMm: typeof activeMat.thicknessMm === 'number' ? activeMat.thicknessMm : 18,
-        materialId: activeMat.id,
-        edgeBandId: item.selectedEdgeBandId || undefined,
-        shelfCount: ws?.shelfCount ?? wsDefaults.shelfCount,
-        verticalSpacingMm: ws?.verticalSpacingMm ?? wsDefaults.verticalSpacingMm,
-        baseElevationYMm: ws?.baseElevationYMm ?? wsDefaults.baseElevationYMm,
-        bracketType: ws?.bracketType ?? wsDefaults.bracketType,
-        wallType: ws?.wallType ?? wsDefaults.wallType,
-        loadCategory: ws?.loadCategory ?? wsDefaults.loadCategory,
-        boundaryCondition: ws?.boundaryCondition ?? wsDefaults.boundaryCondition,
-        overhangMode: ws?.overhangMode ?? wsDefaults.overhangMode,
-      });
-      const pieces = mapWallShelvingPiecesToCutSizes(output, edgeBands);
-      const bom = generateBillOfMaterials(
-        {
-          moduleId: item.id,
-          parameters: { width: item.width, height: item.height, depth: item.depth },
-          pieces,
-          joints: [],
-          placementTree: output.placementTree,
-          jointGraph: new JointGraph([]),
-        },
-        edgeBands,
-        mapWallShelvingHardwareToBom(output.hardwareBOM),
-      );
-      return { pieces, bom, gauges: [] };
-    }
-
-    if (item.isCustomModular) {
-      const backingMat = materials.find((m) => m.id === item.backingsMaterialId);
-      const boxMat = materials.find((m) => m.id === item.drawerBoxesMaterialId);
-      const frontMat = materials.find((m) => m.id === item.frontsMaterialId);
-      const { grid, normalizedBays } = buildModularGridAndBays(
-        item.gridType,
-        item.bayTracks as TrackSize[] | undefined,
-        item.bays as BayContent[] | undefined,
-      );
-
-      const modularDef: ModularModuleDefinition = {
-        id: item.id,
-        carcass: {
-          width: item.width,
-          height: item.height,
-          depth: item.depth,
-          roofType: item.roofType,
-          railOrientation: item.railOrientation,
-          hasMiddleBrace: item.hasMiddleBrace,
-          middleBraceWidthMm: item.middleBraceWidthMm,
-          hasWallHangingRail: item.hasWallHangingRail,
-          wallHangingRailWidthMm: item.wallHangingRailWidthMm,
-          hasPlinth: item.hasPlinth,
-          plinthHeightMm: item.plinthHeightMm,
-          plinthSetbackMm: item.plinthSetbackMm,
-          jointPriority: item.jointPriority,
-          hasBacking: item.hasBacking,
-          backingType: item.backingType as BackingType,
-          backingThicknessMm: item.backingThicknessMm,
-          backingMultiBayMode: item.backingMultiBayMode,
-          isIslandCabinet: item.isIslandCabinet,
-          rearStructuralRails: item.rearStructuralRails,
-          rearStructuralRailsWidthMm: item.rearStructuralRailsWidthMm,
-          partitionPassThroughRoof: item.partitionPassThroughRoof,
-        },
-        grid,
-        bays: normalizedBays,
-        materials: {
-          carcassMaterialId: activeMat.id,
-          frontsMaterialId: frontMat?.id ?? activeMat.id,
-          drawerBoxesMaterialId: boxMat?.id ?? activeMat.id,
-          backingsMaterialId: backingMat?.id ?? activeMat.id,
-          pieceOverrides: item.pieceMaterialOverrides,
-          pieceThicknessOverrides: item.pieceThicknessOverrides,
-          pieceEdgeBandOverrides: item.pieceEdgeBandOverrides,
-        },
-        edgeBandId: item.selectedEdgeBandId || undefined,
-      };
-
-      const carcassThickness = typeof activeMat.thicknessMm === 'number' ? activeMat.thicknessMm : 18;
-      const built = buildModularModule(modularDef, {
-        carcassThicknessMm: carcassThickness,
-        frontThicknessMm: typeof frontMat?.thicknessMm === 'number' ? frontMat.thicknessMm : carcassThickness,
-        boxThicknessMm: typeof boxMat?.thicknessMm === 'number' ? boxMat.thicknessMm : carcassThickness,
-        backingThicknessMm: typeof backingMat?.thicknessMm === 'number' ? backingMat.thicknessMm : item.backingThicknessMm,
-        drawerBottomScrewedDeductionWidthMm: projectConfig?.hardware?.drawerBottomScrewedDeductionWidthMm,
-        drawerBottomScrewedDeductionDepthMm: projectConfig?.hardware?.drawerBottomScrewedDeductionDepthMm,
-        hardwareConfig: projectConfig?.hardware,
-        edgeBands,
-      });
-
-      const bom = generateBillOfMaterials(
-        {
-          moduleId: item.id,
-          parameters: { width: item.width, height: item.height, depth: item.depth },
-          pieces: built.resolvedPieces,
-          joints: built.module.joints,
-          placementTree: built.placementTree,
-          jointGraph: new JointGraph(built.module.joints),
-        },
-        edgeBands,
-        undefined,
-        item.jointStrategy ?? projectConfig?.machining?.jointStrategy,
-      );
-
-      const gauges = deriveAssemblyGauges({ pieces: built.resolvedPieces, joints: built.module.joints }, projectConfig?.machining);
-
-      return { pieces: built.resolvedPieces, bom, gauges };
-    }
-
-    const template = getTemplateById(item.templateId, userTemplates);
-    const built = template.build(
-      { width: item.width, height: item.height, depth: item.depth },
-      activeMat,
-      edgeBands,
-      item.selectedEdgeBandId || undefined,
-      projectConfig ?? undefined,
-    );
-
-    const bom = generateBillOfMaterials(
-      {
-        moduleId: item.id,
-        parameters: { width: item.width, height: item.height, depth: item.depth },
-        pieces: built.resolvedPieces,
-        joints: built.module.joints,
-        placementTree: built.placementTree,
-        jointGraph: new JointGraph(built.module.joints),
-      },
-      edgeBands,
-      undefined,
-      item.jointStrategy ?? projectConfig?.machining?.jointStrategy,
-    );
-
-    const gauges = deriveAssemblyGauges({ pieces: built.resolvedPieces, joints: built.module.joints }, projectConfig?.machining);
-
-    return { pieces: built.resolvedPieces, bom, gauges };
-  } catch {
-    return {
-      pieces: [],
-      bom: { moduleId: item.id, totalPieceCount: 0, totalCutAreaM2: 0, totalEdgeBandMeters: 0, totalHardwareCount: 0, pieces: [], hardware: [], edgeBands: [] },
-      gauges: [],
-    };
-  }
-}
+// Local module resolution helpers moved to src/resolver/moduleResolution.ts (SSOT).
 
 /**
  * ViewModel hook for Module editing and piece resolution (MVVM Pattern).
@@ -789,55 +520,43 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
   // Interactive Kinematics state (Point 11)
   const [kinematicsState, setKinematicsState] = useState<Record<string, number>>({});
 
-  // Wall Shelves state (initialized from centralized UI defaults)
-  const [wallShelvesBracketType, setWallShelvesBracketType] = useState<BracketType>(
-    DEFAULT_UI_CONFIG.defaultWallShelvesSettings.bracketType,
+  const activeMaterial = useMemo(
+    () => materials.find((m) => m.id === selectedMaterialId) ?? materials[0],
+    [materials, selectedMaterialId],
   );
-  const [wallShelvesWallType, setWallShelvesWallType] = useState<WallType>(
-    DEFAULT_UI_CONFIG.defaultWallShelvesSettings.wallType,
-  );
-  const [wallShelvesLoadCategory, setWallShelvesLoadCategory] = useState<LoadCategory>(
-    DEFAULT_UI_CONFIG.defaultWallShelvesSettings.loadCategory,
-  );
-  const [wallShelvesBoundaryCondition, setWallShelvesBoundaryCondition] = useState<BoundaryCondition>(
-    DEFAULT_UI_CONFIG.defaultWallShelvesSettings.boundaryCondition,
-  );
-  const [wallShelvesOverhangMode, setWallShelvesOverhangMode] = useState<OverhangMode>(
-    DEFAULT_UI_CONFIG.defaultWallShelvesSettings.overhangMode,
-  );
-  const [wallShelvesShelfCount, setWallShelvesShelfCountState] = useState<number>(
-    DEFAULT_UI_CONFIG.defaultWallShelvesSettings.shelfCount,
-  );
-  const [wallShelvesVerticalSpacingMm, setWallShelvesVerticalSpacingMmState] = useState<number>(
-    DEFAULT_UI_CONFIG.defaultWallShelvesSettings.verticalSpacingMm,
-  );
-  const [wallShelvesBaseElevationYMm, setWallShelvesBaseElevationYMm] = useState<number>(
-    DEFAULT_UI_CONFIG.defaultWallShelvesSettings.baseElevationYMm,
-  );
+  const activeMaterialThicknessMm =
+    typeof activeMaterial?.thicknessMm === 'number' ? activeMaterial.thicknessMm : 18;
 
-  const applyWallShelvesSettings = useCallback((ws?: ProjectModuleItem['wallShelves']) => {
-    const wsDefaults = DEFAULT_UI_CONFIG.defaultWallShelvesSettings;
-    setWallShelvesBracketType(ws?.bracketType ?? wsDefaults.bracketType);
-    setWallShelvesWallType(ws?.wallType ?? wsDefaults.wallType);
-    setWallShelvesLoadCategory(ws?.loadCategory ?? wsDefaults.loadCategory);
-    setWallShelvesBoundaryCondition(ws?.boundaryCondition ?? wsDefaults.boundaryCondition);
-    setWallShelvesOverhangMode(ws?.overhangMode ?? wsDefaults.overhangMode);
-    setWallShelvesShelfCountState(ws?.shelfCount ?? wsDefaults.shelfCount);
-    setWallShelvesVerticalSpacingMmState(ws?.verticalSpacingMm ?? wsDefaults.verticalSpacingMm);
-    setWallShelvesBaseElevationYMm(ws?.baseElevationYMm ?? wsDefaults.baseElevationYMm);
-  }, []);
-
-  const setWallShelvesShelfCount = useCallback((count: number) => {
-    const validCount = Math.max(1, Math.min(8, Math.round(count)));
-    setWallShelvesShelfCountState(validCount);
-    setHeight((validCount - 1) * wallShelvesVerticalSpacingMm + 18);
-  }, [wallShelvesVerticalSpacingMm, setHeight]);
-
-  const setWallShelvesVerticalSpacingMm = useCallback((spacing: number) => {
-    const validSpacing = Math.max(150, Math.min(800, Math.round(spacing)));
-    setWallShelvesVerticalSpacingMmState(validSpacing);
-    setHeight((wallShelvesShelfCount - 1) * validSpacing + 18);
-  }, [wallShelvesShelfCount, setHeight]);
+  const {
+    wallShelvesBracketType,
+    wallShelvesWallType,
+    wallShelvesLoadCategory,
+    wallShelvesBoundaryCondition,
+    wallShelvesOverhangMode,
+    wallShelvesShelfCount,
+    wallShelvesVerticalSpacingMm,
+    wallShelvesBaseElevationYMm,
+    wallShelvingDefinition,
+    wallShelvingOutput,
+    applyWallShelvesSettings,
+    setWallShelvesBracketType,
+    setWallShelvesWallType,
+    setWallShelvesLoadCategory,
+    setWallShelvesBoundaryCondition,
+    setWallShelvesOverhangMode,
+    setWallShelvesShelfCount,
+    setWallShelvesVerticalSpacingMm,
+    setWallShelvesBaseElevationYMm,
+  } = useWallShelvesState({
+    activeModuleId,
+    selectedTemplateId,
+    activeMaterial,
+    activeMaterialThicknessMm,
+    selectedEdgeBandId,
+    width,
+    depth,
+    setHeight,
+  });
 
   // Countertop & Built-in Equipment state (Phase 3)
   const [countertopEnabled, setCountertopEnabled] = useState<boolean>(false);
@@ -879,6 +598,15 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
       ...userTemplates.map(createUserTemplateDefinition),
     ];
   }, [userTemplates]);
+
+  const setBackingsMaterialId = useCallback((id: string) => {
+    setBackingsMaterialIdState(id);
+    const foundMat = materials.find((m) => m.id === id);
+    if (foundMat && typeof foundMat.thicknessMm === 'number') {
+      setBackingThicknessMmState(foundMat.thicknessMm);
+    }
+    setIsCustomModular(true);
+  }, [materials]);
 
   // Handle template selection and sync builder options with preset or user template
   const handleSelectTemplate = useCallback((id: string) => {
@@ -998,7 +726,7 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
         else setPieceJointOverrides({});
       }
     }
-  }, [userTemplates, materials, applyWallShelvesSettings]);
+  }, [userTemplates, materials, applyWallShelvesSettings, setBackingsMaterialId]);
 
   // Builder setters that activate custom modular mode
   const setRoofType = useCallback((roof: RoofType) => {
@@ -1108,6 +836,10 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
             openingDirection: 'vertical-lift',
           };
         } else if (type === 'subdivided') {
+          const defaultThinMatId =
+            filterMaterialsByThickness(materials, 6)[0]?.id ??
+            backingsMaterialId ??
+            selectedMaterialId;
           next[bayIndex] = {
             type: 'subdivided',
             axis: 'horizontal',
@@ -1116,7 +848,7 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
               { type: 'fractional', valueFr: 1 },
             ],
             dividerThicknessMm: 6,
-            dividerMaterialId: 'mat-plywood-guatambu-6',
+            dividerMaterialId: defaultThinMatId,
             jointType: 'dado-groove',
             bays: [
               { type: 'empty' },
@@ -1127,7 +859,7 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
         return next;
       });
     },
-    [],
+    [materials, backingsMaterialId, selectedMaterialId],
   );
 
   const setBayContent = useCallback((bayIndex: number, content: BayContent) => {
@@ -1135,98 +867,6 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
     setBaysState((prev) => {
       const next = [...prev];
       next[bayIndex] = content;
-      return next;
-    });
-  }, []);
-
-  const setSubdividedAxis = useCallback((bayIndex: number, axis: 'horizontal' | 'vertical') => {
-    setIsCustomModular(true);
-    setBaysState((prev) => {
-      const next = [...prev];
-      const current = next[bayIndex];
-      if (current?.type === 'subdivided') {
-        next[bayIndex] = { ...current, axis };
-      }
-      return next;
-    });
-  }, []);
-
-  const setSubdividedTracks = useCallback((bayIndex: number, tracks: TrackSize[]) => {
-    if (!tracks || tracks.length === 0) return;
-    setIsCustomModular(true);
-    setBaysState((prev) => {
-      const next = [...prev];
-      const current = next[bayIndex];
-      if (current?.type === 'subdivided') {
-        const nextBays = [...current.bays];
-        while (nextBays.length < tracks.length) {
-          nextBays.push({ type: 'empty' });
-        }
-        next[bayIndex] = {
-          ...current,
-          tracks,
-          bays: nextBays.slice(0, tracks.length),
-        };
-      }
-      return next;
-    });
-  }, []);
-
-  const setSubdividedThickness = useCallback((bayIndex: number, dividerThicknessMm: number) => {
-    setIsCustomModular(true);
-    setBaysState((prev) => {
-      const next = [...prev];
-      const current = next[bayIndex];
-      if (current?.type === 'subdivided') {
-        const isThin = dividerThicknessMm <= 9;
-        const jointType = isThin ? 'dado-groove' : 'confirmat';
-        // Plate follows the chosen thickness: first catalog plate matching it (no fixed ids)
-        const dividerMaterialId = filterMaterialsByThickness(materials, dividerThicknessMm)[0]?.id;
-        next[bayIndex] = {
-          ...current,
-          dividerThicknessMm,
-          jointType,
-          dividerMaterialId: dividerMaterialId ?? current.dividerMaterialId,
-        };
-      }
-      return next;
-    });
-  }, [materials]);
-
-  const setSubdividedJointType = useCallback((bayIndex: number, jointType: 'dado-groove' | 'confirmat') => {
-    setIsCustomModular(true);
-    setBaysState((prev) => {
-      const next = [...prev];
-      const current = next[bayIndex];
-      if (current?.type === 'subdivided') {
-        next[bayIndex] = { ...current, jointType };
-      }
-      return next;
-    });
-  }, []);
-
-  const setSubdividedMaterialId = useCallback((bayIndex: number, dividerMaterialId: string) => {
-    setIsCustomModular(true);
-    setBaysState((prev) => {
-      const next = [...prev];
-      const current = next[bayIndex];
-      if (current?.type === 'subdivided') {
-        next[bayIndex] = { ...current, dividerMaterialId };
-      }
-      return next;
-    });
-  }, []);
-
-  const setSubdividedCellContent = useCallback((bayIndex: number, cellIndex: number, cellContent: BayContent) => {
-    setIsCustomModular(true);
-    setBaysState((prev) => {
-      const next = [...prev];
-      const current = next[bayIndex];
-      if (current?.type === 'subdivided') {
-        const updatedCells = [...current.bays];
-        updatedCells[cellIndex] = cellContent;
-        next[bayIndex] = { ...current, bays: updatedCells };
-      }
       return next;
     });
   }, []);
@@ -1497,22 +1137,6 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
     });
   }, []);
 
-  const setDrawerTrack = useCallback((bayIndex: number, trackIndex: number, track: TrackSize) => {
-    setIsCustomModular(true);
-    setBaysState((prev) => {
-      const next = [...prev];
-      const current = next[bayIndex];
-      if (current?.type !== 'drawer-stack') return prev;
-
-      const tracks = [...current.drawerTracks];
-      if (trackIndex >= 0 && trackIndex < tracks.length) {
-        tracks[trackIndex] = track;
-        next[bayIndex] = { ...current, drawerTracks: tracks };
-      }
-      return next;
-    });
-  }, []);
-
   const setDrawerTracks = useCallback((bayIndex: number, tracks: TrackSize[]) => {
     setIsCustomModular(true);
     setBaysState((prev) => {
@@ -1677,15 +1301,6 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
     setIsCustomModular(true);
   }, []);
 
-  const setBackingsMaterialId = useCallback((id: string) => {
-    setBackingsMaterialIdState(id);
-    const foundMat = materials.find((m) => m.id === id);
-    if (foundMat && typeof foundMat.thicknessMm === 'number') {
-      setBackingThicknessMmState(foundMat.thicknessMm);
-    }
-    setIsCustomModular(true);
-  }, [materials]);
-
   const setBackingThicknessMm = useCallback((thickness: number) => {
     setBackingThicknessMmState(thickness);
     const currentMat = materials.find((m) => m.id === backingsMaterialId);
@@ -1768,6 +1383,22 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
     setPieceEdgeBandOverrides(mod.pieceEdgeBandOverrides ?? {});
     setCustomPieceOperations(mod.customPieceOperations ?? {});
     applyWallShelvesSettings(mod.wallShelves);
+    setCountertopEnabled(Boolean(mod.countertopEnabled));
+    const ctDef = mod.countertopDefinition;
+    setCountertopMaterialId(ctDef?.materialId ?? DEFAULT_COUNTERTOP_CONFIG.materialId);
+    setCountertopFrontOverhangMm(ctDef?.frontOverhangMm ?? DEFAULT_COUNTERTOP_CONFIG.frontOverhangMm);
+    setCountertopEdgeFinish(ctDef?.edgeFinish ?? DEFAULT_COUNTERTOP_CONFIG.edgeFinish);
+    setCountertopHasBacksplash(ctDef?.backsplash?.hasSplash ?? DEFAULT_COUNTERTOP_CONFIG.hasBacksplash);
+    setCountertopBacksplashHeightMm(ctDef?.backsplash?.heightMm ?? DEFAULT_COUNTERTOP_CONFIG.backsplashHeightMm);
+    const ctPlacement = ctDef?.placements?.[0];
+    setSelectedEquipmentId(ctPlacement?.equipmentId ?? 'none');
+    setSinkDrawerAdaptation(ctPlacement?.sinkDrawerAdaptation ?? DEFAULT_COUNTERTOP_CONFIG.sinkDrawerAdaptation);
+    setCountertopFrontRailOrientation(
+      ctPlacement?.frontRailOrientation ?? DEFAULT_COUNTERTOP_CONFIG.frontRailOrientation,
+    );
+    setKinematicsState({});
+    setSelectedPieceId(null);
+    setSelectedMachiningPieceId(null);
   }, [applyWallShelvesSettings, setJointStrategy]);
 
   const applyProjectSnapshot = useCallback((p: Project) => {
@@ -1980,70 +1611,21 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
     [selectedTemplateId, initialDb, handleSelectTemplate],
   );
 
-  // Catalog Database CRUD Actions
-  const saveMaterial = useCallback(
-    async (mat: Material) => {
-      await saveMaterialToDb(mat, initialDb);
-      const mats = await loadMaterialsFromDb(initialDb);
-      setMaterials(mats);
-    },
-    [initialDb],
-  );
-
-  const deleteMaterial = useCallback(
-    async (matId: string) => {
-      await deleteMaterialFromDb(matId, initialDb);
-      const mats = await loadMaterialsFromDb(initialDb);
-      setMaterials(mats);
-    },
-    [initialDb],
-  );
-
-  const saveEdgeBand = useCallback(
-    async (eb: EdgeBand) => {
-      await saveEdgeBandToDb(eb, initialDb);
-      const bands = await loadEdgeBandsFromDb(initialDb);
-      setEdgeBands(bands);
-    },
-    [initialDb],
-  );
-
-  const deleteEdgeBand = useCallback(
-    async (ebId: string) => {
-      await deleteEdgeBandFromDb(ebId, initialDb);
-      const bands = await loadEdgeBandsFromDb(initialDb);
-      setEdgeBands(bands);
-    },
-    [initialDb],
-  );
-
-  const saveHardware = useCallback(
-    async (hw: Hardware) => {
-      await saveHardwareToDb(hw, initialDb);
-      const items = await loadHardwareFromDb(initialDb);
-      setHardware(items);
-    },
-    [initialDb],
-  );
-
-  const deleteHardware = useCallback(
-    async (hwId: string) => {
-      await deleteHardwareFromDb(hwId, initialDb);
-      const items = await loadHardwareFromDb(initialDb);
-      setHardware(items);
-    },
-    [initialDb],
-  );
-
-  const resetCatalogs = useCallback(async () => {
-    await resetCatalogsToSeed(initialDb);
-    const mats = await loadMaterialsFromDb(initialDb);
-    const bands = await loadEdgeBandsFromDb(initialDb);
-    const items = await loadHardwareFromDb(initialDb);
-    setMaterials(mats);
-    setEdgeBands(bands);
-    setHardware(items);
-  }, [initialDb]);
+  // Catalog Database CRUD Actions (delegated to useCatalogCrud sub-hook)
+  const {
+    saveMaterial,
+    deleteMaterial,
+    saveEdgeBand,
+    deleteEdgeBand,
+    saveHardware,
+    deleteHardware,
+    resetCatalogs,
+  } = useCatalogCrud({
+    initialDb,
+    setMaterials,
+    setEdgeBands,
+    setHardware,
+  });
 
   // Piece-level joint overrides
   const setPieceJointOverride = useCallback((pieceId: string, jointKind: JointKind | null) => {
@@ -2118,53 +1700,7 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
     });
   }, []);
 
-  // Selected material
-  const activeMaterial = useMemo(
-    () => materials.find((m) => m.id === selectedMaterialId) ?? materials[0],
-    [materials, selectedMaterialId],
-  );
-
-  // Wall Shelving definition & calculation
-  const wallShelvingDefinition = useMemo<WallShelvingDefinition | null>(() => {
-    if (selectedTemplateId !== 'wall-shelves' || !activeMaterial) return null;
-    const thickness = typeof activeMaterial.thicknessMm === 'number' ? activeMaterial.thicknessMm : 18;
-    return {
-      id: activeModuleId,
-      widthMm: width,
-      depthMm: depth,
-      thicknessMm: thickness,
-      shelfCount: wallShelvesShelfCount,
-      verticalSpacingMm: wallShelvesVerticalSpacingMm,
-      bracketType: wallShelvesBracketType,
-      wallType: wallShelvesWallType,
-      loadCategory: wallShelvesLoadCategory,
-      boundaryCondition: wallShelvesBoundaryCondition,
-      overhangMode: wallShelvesOverhangMode,
-      materialId: activeMaterial.id,
-      edgeBandId: selectedEdgeBandId || undefined,
-      baseElevationYMm: wallShelvesBaseElevationYMm,
-    };
-  }, [
-    activeModuleId,
-    selectedTemplateId,
-    activeMaterial,
-    width,
-    depth,
-    wallShelvesShelfCount,
-    wallShelvesVerticalSpacingMm,
-    wallShelvesBracketType,
-    wallShelvesWallType,
-    wallShelvesLoadCategory,
-    wallShelvesBoundaryCondition,
-    wallShelvesOverhangMode,
-    selectedEdgeBandId,
-    wallShelvesBaseElevationYMm,
-  ]);
-
-  const wallShelvingOutput = useMemo<WallShelvingOutput | null>(() => {
-    if (!wallShelvingDefinition) return null;
-    return buildWallShelving(wallShelvingDefinition);
-  }, [wallShelvingDefinition]);
+  // Wall Shelving definition & calculation (resolved in useWallShelvesState)
 
   // Active Countertop Material and Definition (Phase 3)
   const activeCountertopMaterial = useMemo<CountertopMaterial>(() => {
@@ -2409,68 +1945,15 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
     if (!countertopEnabled || !countertopCalculation) {
       return resolved;
     }
-
-    const extraBoxes: SpatialPieceBox[] = [];
-    const slabThick = activeCountertopMaterial.thicknessMm;
-    const slabW = countertopDefinition.widthMm;
-    const slabD = countertopDefinition.depthMm;
-    const slabX = -countertopDefinition.leftOverhangMm;
-    const slabY = height;
-    const slabZ = -countertopDefinition.frontOverhangMm;
-
-    extraBoxes.push({
-      pieceId: `${countertopDefinition.id}-slab`,
-      role: 'countertop',
-      materialId: activeCountertopMaterial.id,
-      thicknessMm: slabThick,
-      positionMm: { x: slabX, y: slabY, z: slabZ },
-      sizeMm: { x: slabW, y: slabThick, z: slabD },
-      centerMm: { x: slabX + slabW / 2, y: slabY + slabThick / 2, z: slabZ + slabD / 2 },
+    return appendCountertopSpatialBoxes({
+      boxes: resolved.boxes,
+      bounds: resolved.bounds,
+      countertopDefinition,
+      countertopMaterial: activeCountertopMaterial,
+      cabinetWidthMm: width,
+      cabinetHeightMm: height,
+      cabinetDepthMm: depth,
     });
-
-    if (countertopDefinition.backsplash.hasSplash) {
-      const splashH = countertopDefinition.backsplash.heightMm;
-      const splashThick = countertopDefinition.backsplash.thicknessMm;
-      const splashX = 0;
-      const splashY = height + slabThick;
-      const splashZ = depth - splashThick;
-      extraBoxes.push({
-        pieceId: `${countertopDefinition.id}-splash-back`,
-        role: 'countertop-backsplash',
-        materialId: activeCountertopMaterial.id,
-        thicknessMm: splashThick,
-        positionMm: { x: splashX, y: splashY, z: splashZ },
-        sizeMm: { x: width, y: splashH, z: splashThick },
-        centerMm: { x: splashX + width / 2, y: splashY + splashH / 2, z: splashZ + splashThick / 2 },
-      });
-    }
-
-    const allBoxes = [...resolved.boxes, ...extraBoxes];
-    let minX = resolved.bounds.min.x;
-    let minY = resolved.bounds.min.y;
-    let minZ = resolved.bounds.min.z;
-    let maxX = resolved.bounds.max.x;
-    let maxY = resolved.bounds.max.y;
-    let maxZ = resolved.bounds.max.z;
-
-    for (const b of extraBoxes) {
-      minX = Math.min(minX, b.positionMm.x);
-      minY = Math.min(minY, b.positionMm.y);
-      minZ = Math.min(minZ, b.positionMm.z);
-      maxX = Math.max(maxX, b.positionMm.x + b.sizeMm.x);
-      maxY = Math.max(maxY, b.positionMm.y + b.sizeMm.y);
-      maxZ = Math.max(maxZ, b.positionMm.z + b.sizeMm.z);
-    }
-
-    return {
-      boxes: allBoxes,
-      bounds: {
-        min: { x: minX, y: minY, z: minZ },
-        max: { x: maxX, y: maxY, z: maxZ },
-        center: { x: (minX + maxX) / 2, y: (minY + maxY) / 2, z: (minZ + maxZ) / 2 },
-        size: { x: maxX - minX, y: maxY - minY, z: maxZ - minZ },
-      },
-    };
   }, [
     currentModule,
     placementTree,
@@ -2497,7 +1980,7 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
       currentModule.joints,
       {
         backingThicknessMm: resolvedBackingThickness,
-        backingGrooveDistanceMm: 15,
+        backingGrooveDistanceMm: DEFAULT_BACKING_GROOVE_DISTANCE_MM,
         backingGrooveDepthMm: 8,
         backingGrooveToleranceMm: projectConfig?.hardware?.backingGrooveToleranceMm ?? 0.5,
       },
@@ -2572,40 +2055,19 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
     );
   }, [resolvedPieces, materials, projectConfig]);
 
-  const shelfDeflectionWarnings = useMemo(() => {
-    return Array.from(shelfDeflections.values()).filter((d) => d.hasWarning);
-  }, [shelfDeflections]);
-
   // Structural span warnings for wide drawers and unreinforced top panels
   const structuralSpanWarnings = useMemo(() => {
-    const warnings: string[] = [];
-    const maxDrawerSpan = projectConfig?.hardware?.maxDrawerSpanMm ?? 900;
-    const maxUnreinforcedSpan = projectConfig?.hardware?.maxUnreinforcedSpanMm ?? 900;
-
-    // Check bays for wide drawer stacks
-    for (let i = 0; i < bays.length; i++) {
-      const b = bays[i];
-      if (b?.type === 'drawer-stack') {
-        const bayBox = bayBoxes?.[i];
-        const bayW = bayBox ? bayBox.width : (width - 36);
-        if (bayW > maxDrawerSpan) {
-          warnings.push(
-            `El vano ${i + 1} para cajonera (${Math.round(bayW)} mm) supera el límite recomendado de ${maxDrawerSpan} mm. Riesgo de deformación y atascamiento de correderas. Se recomienda dividir el módulo en 2 columnas con un divisor vertical.`,
-          );
-        }
-      }
-    }
-
-    // Check roof / top panel span if no vertical partition
-    const hasVerticalPartition = gridType === '2-bays-vertical' || gridType === '3-bays-vertical';
-    if (!hasVerticalPartition && width > maxUnreinforcedSpan && (roofType === 'solid-panel' || roofType === 'front-back-rails')) {
-      warnings.push(
-        `La luz libre del mueble (${width} mm) supera el máximo sugerido sin refuerzo vertical (${maxUnreinforcedSpan} mm). Se recomienda agregar un divisor intermedio o faja vertical de amarre para evitar el pandeo de la tapa.`,
-      );
-    }
-
-    return warnings;
-  }, [bays, bayBoxes, width, gridType, roofType, projectConfig]);
+    return evaluateStructuralSpanWarnings({
+      bays,
+      bayBoxes,
+      widthMm: width,
+      carcassThicknessMm: activeMaterialThicknessMm,
+      gridType,
+      roofType,
+      maxDrawerSpanMm: projectConfig?.hardware?.maxDrawerSpanMm,
+      maxUnreinforcedSpanMm: projectConfig?.hardware?.maxUnreinforcedSpanMm,
+    });
+  }, [bays, bayBoxes, width, activeMaterialThicknessMm, gridType, roofType, projectConfig]);
 
   // Generates Bill of Materials
   const bom = useMemo(() => {
@@ -2626,8 +2088,19 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
       edgeBands,
       extraHardware,
       jointStrategy,
+      pieceJointOverrides,
+      projectConfig?.machining?.maxSpanWithoutCenterDrillMm,
     );
-  }, [currentModule, resolvedPieces, edgeBands, selectedTemplateId, wallShelvingOutput, jointStrategy]);
+  }, [
+    currentModule,
+    resolvedPieces,
+    edgeBands,
+    selectedTemplateId,
+    wallShelvingOutput,
+    jointStrategy,
+    pieceJointOverrides,
+    projectConfig?.machining?.maxSpanWithoutCenterDrillMm,
+  ]);
 
   // Generates Assembly Sheet
   const assemblySheet = useMemo<AssemblySheet | null>(() => {
@@ -2787,7 +2260,7 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
       id: newId,
       name: newName,
       quantity: 1,
-      templateId: templateId || selectedTemplateId || 'base-modular',
+      templateId: templateId || selectedTemplateId || 'modular-empty',
     };
 
     setProjectModules((prev) => [
@@ -2875,21 +2348,6 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
     }
   }, [serializeCurrentModule, projectModules, activeModuleId, project, initialDb]);
 
-  const loadProject = useCallback(async (id: string) => {
-    try {
-      setIsLoading(true);
-      const loaded = await loadProjectFromDb(id, initialDb);
-      if (loaded && loaded.modules.length > 0) {
-        applyProjectSnapshot(loaded);
-        setStatusMessage(`Proyecto "${loaded.name}" cargado desde la base de datos.`);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al cargar el proyecto');
-    } finally {
-      setIsLoading(false);
-    }
-  }, [initialDb, applyProjectSnapshot]);
-
   // Consolidate pieces and BOM across all modules for full-project optimization
   const modulesToConsolidate: ModuleToConsolidate[] = useMemo(() => {
     return projectModules.map((m) => {
@@ -2903,7 +2361,7 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
           gauges: assemblySheet?.gauges,
         };
       }
-      const resolved = resolveInactiveModule(m, materials, edgeBands, projectConfig, userTemplates);
+      const resolved = resolveProjectModule(m, materials, edgeBands, projectConfig, userTemplates);
       return {
         moduleId: m.id,
         moduleName: m.name,
@@ -2976,14 +2434,21 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
   const [debouncedModuleCostInput, setDebouncedModuleCostInput] = useState(rawModuleCostInput);
   const [debouncedConsolidatedCostInput, setDebouncedConsolidatedCostInput] = useState(rawConsolidatedCostInput);
   const [isCostCalculating, setIsCostCalculating] = useState<boolean>(false);
+  const lastCommittedModuleInputRef = useRef(rawModuleCostInput);
+  const lastCommittedConsolidatedInputRef = useRef(rawConsolidatedCostInput);
 
   // Debounce the inputs of the cost useMemo without altering cost or nesting algorithms
   useEffect(() => {
-    if (debouncedModuleCostInput === rawModuleCostInput && debouncedConsolidatedCostInput === rawConsolidatedCostInput) {
+    if (
+      lastCommittedModuleInputRef.current === rawModuleCostInput &&
+      lastCommittedConsolidatedInputRef.current === rawConsolidatedCostInput
+    ) {
       return;
     }
 
     if (costDebounceMs <= 0) {
+      lastCommittedModuleInputRef.current = rawModuleCostInput;
+      lastCommittedConsolidatedInputRef.current = rawConsolidatedCostInput;
       setDebouncedModuleCostInput(rawModuleCostInput);
       setDebouncedConsolidatedCostInput(rawConsolidatedCostInput);
       setIsCostCalculating(false);
@@ -2993,6 +2458,8 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
     setIsCostCalculating(true);
 
     const timer = setTimeout(() => {
+      lastCommittedModuleInputRef.current = rawModuleCostInput;
+      lastCommittedConsolidatedInputRef.current = rawConsolidatedCostInput;
       setDebouncedModuleCostInput(rawModuleCostInput);
       setDebouncedConsolidatedCostInput(rawConsolidatedCostInput);
       setIsCostCalculating(false);
@@ -3100,24 +2567,6 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
       setIsSaving(false);
     }
   }, [currentModule, initialDb, saveProject]);
-
-  // Load module from IndexedDB
-  const loadModule = useCallback(async (id: string) => {
-    try {
-      setIsLoading(true);
-      const loaded = await loadItem<Module>('modules', id, initialDb);
-      if (loaded) {
-        if (loaded.parameters['width']) setWidth(loaded.parameters['width']);
-        if (loaded.parameters['height']) setHeight(loaded.parameters['height']);
-        if (loaded.parameters['depth']) setDepth(loaded.parameters['depth']);
-        setStatusMessage(`Módulo "${id}" cargado desde la base de datos.`);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al cargar el módulo');
-    } finally {
-      setIsLoading(false);
-    }
-  }, [initialDb]);
 
   const commercialQuoteConfig = useMemo<CommercialQuoteConfig>(
     () => ({
@@ -3406,7 +2855,6 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
     selectedMachiningPieceId,
     assemblySheet,
     shelfDeflections,
-    shelfDeflectionWarnings,
     projectConfig,
     isCustomModular,
     roofType,
@@ -3437,12 +2885,6 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
     bayBoxes,
     setActiveBayIndex,
     setBayContentType,
-    setSubdividedAxis,
-    setSubdividedTracks,
-    setSubdividedThickness,
-    setSubdividedJointType,
-    setSubdividedMaterialId,
-    setSubdividedCellContent,
     setBayContent,
     addShelf,
     removeShelf,
@@ -3460,7 +2902,6 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
     setDrawerSlideClearance,
     setDrawerDistributionPreset,
     setDrawerTopHeight,
-    setDrawerTrack,
     setDrawerTracks,
     setDrawerGap,
     setDrawerTransoms,
@@ -3493,7 +2934,6 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
     jointStrategy,
     setJointStrategy,
     saveModule,
-    loadModule,
     exportCsv,
     exportPdf,
     exportMachiningPdf,
@@ -3598,7 +3038,6 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
     updateProjectModuleName,
     setActiveModule,
     saveProject,
-    loadProject,
     consolidatedPieces,
     consolidatedBom,
     consolidatedCost,

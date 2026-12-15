@@ -6,6 +6,7 @@ import {
 } from '../model';
 import { type BillOfMaterials } from './bom';
 import { type NestingResult } from '../workers';
+import { getSeedMaterials } from '../catalog';
 
 export interface CostItem {
   id: string;
@@ -199,4 +200,37 @@ export function calculateModuleCost(input: CostCalculationInput): ModuleCostSumm
     confirmedSubtotal: Number(confirmedSubtotal.toFixed(2)),
     isFullyConfirmed,
   };
+}
+
+/**
+ * Computes the total board area (in m²) consumed by nesting from cost summary items.
+ */
+export function calculateNestingBoardAreaM2(
+  costSummary: ModuleCostSummary | null,
+  materials: Material[],
+  activeMaterialId?: string,
+): number {
+  if (!costSummary) return 0;
+  const seedMat = getSeedMaterials().materials[0];
+  const fallbackLengthMm =
+    typeof seedMat?.sheetSizeMm?.length === 'number' ? seedMat.sheetSizeMm.length : 2800;
+  const fallbackWidthMm =
+    typeof seedMat?.sheetSizeMm?.width === 'number' ? seedMat.sheetSizeMm.width : 2070;
+
+  let totalArea = 0;
+  for (const item of costSummary.items) {
+    if (item.category === 'material' && item.quantity > 0) {
+      const mat =
+        materials.find((m) => m.id === item.id) ??
+        materials.find((m) => m.id === activeMaterialId) ??
+        materials[0];
+      const lengthMm =
+        typeof mat?.sheetSizeMm?.length === 'number' ? mat.sheetSizeMm.length : fallbackLengthMm;
+      const widthMm =
+        typeof mat?.sheetSizeMm?.width === 'number' ? mat.sheetSizeMm.width : fallbackWidthMm;
+      const sheetAreaM2 = (lengthMm * widthMm) / 1_000_000;
+      totalArea += item.quantity * sheetAreaM2;
+    }
+  }
+  return totalArea;
 }

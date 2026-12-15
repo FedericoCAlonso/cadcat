@@ -13,6 +13,7 @@ import {
   exportLabelsPdf,
 } from '../resolver/labels';
 import { M3ToggleRow } from './M3ToggleRow';
+import { triggerBrowserDownload } from './browserDownload';
 
 export interface LabelExportModalProps {
   isOpen: boolean;
@@ -94,7 +95,7 @@ export function LabelExportModal({
 
       const sanitizedModule = (moduleName || 'modulo').toLowerCase().replace(/[^a-z0-9_-]/g, '_');
       const filename = `etiquetas_${sanitizedModule}_${selectedFormat}.pdf`;
-      doc.save(filename);
+      triggerBrowserDownload(filename, doc.output('blob'), 'application/pdf');
       onClose();
     } finally {
       setIsGenerating(false);

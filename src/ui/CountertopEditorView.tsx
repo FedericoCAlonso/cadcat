@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react';
+import { useMemo, type ReactElement } from 'react';
 import type {
   CountertopDefinition,
   CountertopEdgeFinish,
@@ -60,7 +60,13 @@ export function CountertopEditorView({
   onBacksplashHeightChange,
   onExportPdf,
 }: CountertopEditorViewProps): ReactElement {
-  const isSink = selectedEquipmentId.startsWith('eq-sink');
+  const selectedEquipment = equipmentCatalog.find((e) => e.id === selectedEquipmentId);
+  const isSink =
+    selectedEquipment?.kind === 'sink-undermount' || selectedEquipment?.kind === 'sink-topmount';
+  const marmoleriaSvg = useMemo(
+    () => (countertopCalculation ? generateMarmoleriaSheetSvg(countertopCalculation) : ''),
+    [countertopCalculation],
+  );
 
   return (
     <div className="m3-page" style={{ padding: '16px', maxWidth: '1200px', margin: '0 auto' }}>
@@ -338,7 +344,7 @@ export function CountertopEditorView({
               >
                 <div
                   dangerouslySetInnerHTML={{
-                    __html: generateMarmoleriaSheetSvg(countertopCalculation),
+                    __html: marmoleriaSvg,
                   }}
                 />
               </div>

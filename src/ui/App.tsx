@@ -342,7 +342,6 @@ export function App(): ReactElement {
                 isCostCalculating={vm.isCostCalculating}
                 onSaveUserTemplate={vm.saveCurrentUserTemplate}
                 onDeleteUserTemplate={vm.deleteUserTemplate}
-                isCustomModular={vm.isCustomModular}
                 roofType={vm.roofType}
                 jointPriority={vm.jointPriority}
                 hasBacking={vm.hasBacking}
@@ -362,12 +361,6 @@ export function App(): ReactElement {
                 onActiveBayIndexChange={vm.setActiveBayIndex}
                 onBayContentTypeChange={vm.setBayContentType}
                 onBayContentChange={vm.setBayContent}
-                onSubdividedAxisChange={vm.setSubdividedAxis}
-                onSubdividedTracksChange={vm.setSubdividedTracks}
-                onSubdividedThicknessChange={vm.setSubdividedThickness}
-                onSubdividedJointTypeChange={vm.setSubdividedJointType}
-                onSubdividedMaterialChange={vm.setSubdividedMaterialId}
-                onSubdividedCellContentChange={vm.setSubdividedCellContent}
                 onAddShelf={vm.addShelf}
                 onRemoveShelf={vm.removeShelf}
                 onShelfTypeChange={vm.setShelfType}

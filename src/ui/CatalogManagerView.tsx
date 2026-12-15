@@ -1,5 +1,6 @@
 import { useState, type ReactElement } from 'react';
 import type { Material, EdgeBand, Hardware, EdgeBandKind, JointKind } from '../model';
+import { getSeedMaterials, getSeedEdgeBands } from '../catalog';
 import { NumericInput } from './NumericInput';
 import { t } from '../locales';
 import { M3ConfirmDialog } from './M3Dialog';
@@ -39,19 +40,27 @@ export function CatalogManagerView({
     action: () => Promise<void>;
   } | null>(null);
 
+  const defaultSeedMat = getSeedMaterials().materials[0];
+  const defaultThicknessMm = typeof defaultSeedMat?.thicknessMm === 'number' ? defaultSeedMat.thicknessMm : 18;
+  const defaultSheetLengthMm = typeof defaultSeedMat?.sheetSizeMm?.length === 'number' ? defaultSeedMat.sheetSizeMm.length : 2800;
+  const defaultSheetWidthMm = typeof defaultSeedMat?.sheetSizeMm?.width === 'number' ? defaultSeedMat.sheetSizeMm.width : 2070;
+  const defaultSeedEb = getSeedEdgeBands().edgeBands[0];
+  const defaultEbThicknessMm = typeof defaultSeedEb?.thicknessMm === 'number' ? defaultSeedEb.thicknessMm : 0.8;
+
   // Material Form state
   const [matId, setMatId] = useState('');
   const [matName, setMatName] = useState('');
-  const [matThickness, setMatThickness] = useState(18);
-  const [matLength, setMatLength] = useState(2750);
-  const [matWidth, setMatWidth] = useState(1830);
+  const [matThickness, setMatThickness] = useState(defaultThicknessMm);
+  const [matLength, setMatLength] = useState(defaultSheetLengthMm);
+  const [matWidth, setMatWidth] = useState(defaultSheetWidthMm);
   const [matHasGrain, setMatHasGrain] = useState(false);
   const [matPrice, setMatPrice] = useState<number | ''>('');
 
   // EdgeBand Form state
   const [ebId, setEbId] = useState('');
+  const [ebName, setEbName] = useState('');
   const [ebKind, setEbKind] = useState<EdgeBandKind>('adhesive');
-  const [ebThickness, setEbThickness] = useState(0.8);
+  const [ebThickness, setEbThickness] = useState(defaultEbThicknessMm);
   const [ebPrice, setEbPrice] = useState<number | ''>('');
   const [ebNeedsGroove, setEbNeedsGroove] = useState(false);
 
@@ -65,8 +74,10 @@ export function CatalogManagerView({
   const handleSaveMat = async () => {
     if (!matName.trim()) return;
     const id = matId.trim() || `mat-${Date.now()}`;
+    const existing = materials.find((m) => m.id === id);
     const newMat: Material = {
-      schemaVersion: 1,
+      ...(existing ?? {}),
+      schemaVersion: existing?.schemaVersion ?? 1,
       id,
       name: matName.trim(),
       thicknessMm: matThickness,
@@ -75,7 +86,7 @@ export function CatalogManagerView({
         width: matWidth,
       },
       hasGrain: matHasGrain,
-      milling: {
+      milling: existing?.milling ?? {
         hidden: 'yes',
         visible: 'yes',
         onStructuralPiece: 'yes',
@@ -92,9 +103,9 @@ export function CatalogManagerView({
   const handleEditMat = (m: Material) => {
     setMatId(m.id);
     setMatName(m.name);
-    setMatThickness(typeof m.thicknessMm === 'number' ? m.thicknessMm : 18);
-    setMatLength(typeof m.sheetSizeMm.length === 'number' ? m.sheetSizeMm.length : 2750);
-    setMatWidth(typeof m.sheetSizeMm.width === 'number' ? m.sheetSizeMm.width : 1830);
+    setMatThickness(typeof m.thicknessMm === 'number' ? m.thicknessMm : defaultThicknessMm);
+    setMatLength(typeof m.sheetSizeMm.length === 'number' ? m.sheetSizeMm.length : defaultSheetLengthMm);
+    setMatWidth(typeof m.sheetSizeMm.width === 'number' ? m.sheetSizeMm.width : defaultSheetWidthMm);
     setMatHasGrain(m.hasGrain);
     setMatPrice(typeof m.pricePerSheet === 'number' ? m.pricePerSheet : '');
     setIsAddingMaterial(true);
@@ -103,9 +114,12 @@ export function CatalogManagerView({
   // EdgeBand actions
   const handleSaveEb = async () => {
     const id = ebId.trim() || `eb-${Date.now()}`;
+    const existing = edgeBands.find((b) => b.id === id);
     const newEb: EdgeBand = {
-      schemaVersion: 1,
+      ...(existing ?? {}),
+      schemaVersion: existing?.schemaVersion ?? 1,
       id,
+      ...(ebName.trim() ? { name: ebName.trim() } : existing?.name ? { name: existing.name } : {}),
       kind: ebKind,
       thicknessMm: ebThickness,
       pricePerMeter: typeof ebPrice === 'number' ? ebPrice : 'TO_CONFIRM',
@@ -114,13 +128,15 @@ export function CatalogManagerView({
     await onSaveEdgeBand(newEb);
     setIsAddingEdgeBand(false);
     setEbId('');
+    setEbName('');
     setEbPrice('');
   };
 
   const handleEditEb = (b: EdgeBand) => {
     setEbId(b.id);
+    setEbName(b.name ?? '');
     setEbKind(b.kind);
-    setEbThickness(typeof b.thicknessMm === 'number' ? b.thicknessMm : 0.8);
+    setEbThickness(typeof b.thicknessMm === 'number' ? b.thicknessMm : defaultEbThicknessMm);
     setEbPrice(typeof b.pricePerMeter === 'number' ? b.pricePerMeter : '');
     setEbNeedsGroove(Boolean(b.needsGroove));
     setIsAddingEdgeBand(true);
@@ -194,9 +210,9 @@ export function CatalogManagerView({
               onClick={() => {
                 setMatId('');
                 setMatName('');
-                setMatThickness(18);
-                setMatLength(2750);
-                setMatWidth(1830);
+                setMatThickness(defaultThicknessMm);
+                setMatLength(defaultSheetLengthMm);
+                setMatWidth(defaultSheetWidthMm);
                 setMatHasGrain(false);
                 setMatPrice('');
                 setIsAddingMaterial(true);
@@ -653,7 +669,7 @@ export function CatalogManagerView({
                     <option value="dowel">Tarugo de madera</option>
                     <option value="dowel-and-confirmat">Tarugo + Confirmat</option>
                     <option value="screw">Tornillo autorroscante / Spax</option>
-                    <option value="hinge">Bisagra de cazoleta (Euro cup hinge)</option>
+                    <option value="hinge">Bisagra de cazoleta (Euro Ø35 mm)</option>
                     <option value="slide">Corredera telescópica o rueda</option>
                     <option value="shelf-pin">Soporte / Perno para estante</option>
                   </select>

@@ -12,7 +12,6 @@ import {
   type ResolvedPieceWithCutSize,
   type SpatialPieceBox,
   getFaceSemanticLabel,
-  calculatePocketCornerRelief,
 } from '../resolver';
 import { M3ToggleRow } from './M3ToggleRow';
 import { NumericInput } from './NumericInput';
@@ -1708,7 +1707,7 @@ export function MachiningEditorModal(props: MachiningEditorModalProps): ReactEle
                         const pw = op.widthMm * scale;
                         const ph = op.heightMm * scale;
 
-                        const pocketRelief = calculatePocketCornerRelief({
+                        const pocketRelief = vm.getPocketCornerRelief({
                           xMm: op.xMm,
                           yMm: op.yMm,
                           widthMm: op.widthMm,

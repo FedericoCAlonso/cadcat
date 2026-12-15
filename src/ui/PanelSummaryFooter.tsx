@@ -1,7 +1,13 @@
 import { useState, useMemo, type ReactElement } from 'react';
-import type { BillOfMaterials, ModuleCostSummary } from '../resolver';
+import {
+  calculateNestingBoardAreaM2,
+  type BillOfMaterials,
+  type ModuleCostSummary,
+} from '../resolver';
 import type { Material } from '../model';
 import { DEFAULT_UI_CONFIG } from '../config';
+
+export { calculateNestingBoardAreaM2 };
 
 /**
  * Scope option for the summary footer calculation.
@@ -40,36 +46,6 @@ export interface PanelSummaryFooterProps {
   onExportCsv?: () => void;
   /** Callback fired when the user clicks 'PDF'. */
   onExportPdf?: () => void;
-}
-
-/**
- * Computes the total board area (in m²) consumed by nesting from cost summary items.
- *
- * @param costSummary Module or project cost summary containing sheet usage items.
- * @param materials Catalog of materials with sheet dimensions.
- * @param activeMaterialId Fallback material ID.
- * @returns Total sheet area in square meters consumed by nesting.
- */
-export function calculateNestingBoardAreaM2(
-  costSummary: ModuleCostSummary | null,
-  materials: Material[],
-  activeMaterialId?: string,
-): number {
-  if (!costSummary) return 0;
-  let totalArea = 0;
-  for (const item of costSummary.items) {
-    if (item.category === 'material' && item.quantity > 0) {
-      const mat =
-        materials.find((m) => m.id === item.id) ??
-        materials.find((m) => m.id === activeMaterialId) ??
-        materials[0];
-      const lengthMm = typeof mat?.sheetSizeMm?.length === 'number' ? mat.sheetSizeMm.length : 2800;
-      const widthMm = typeof mat?.sheetSizeMm?.width === 'number' ? mat.sheetSizeMm.width : 2070;
-      const sheetAreaM2 = (lengthMm * widthMm) / 1_000_000;
-      totalArea += item.quantity * sheetAreaM2;
-    }
-  }
-  return totalArea;
 }
 
 /**

@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from 'react';
+import { useState, useMemo, type ReactElement } from 'react';
 import {
   renderPieceMachiningSvg,
   getFaceSemanticLabel,
@@ -29,7 +29,21 @@ export function MachiningSheetView({
   const [activeFace, setActiveFace] = useState<'face-A' | 'face-B'>('face-A');
   const panZoom = usePanZoom({ minZoom: 0.4, maxZoom: 5.0, zoomStep: 1.25 });
 
-  if (sheets.length === 0) {
+  const activeSheet =
+    sheets.find((s) => s.pieceId === selectedPieceId) ?? sheets[0];
+
+  const svgContent = useMemo(
+    () =>
+      activeSheet
+        ? renderPieceMachiningSvg(activeSheet, activeFace, {
+            svgWidth: 680,
+            svgHeight: 440,
+          })
+        : '',
+    [activeSheet, activeFace],
+  );
+
+  if (sheets.length === 0 || !activeSheet) {
     return (
       <section aria-labelledby="machining-heading" className="m3-card">
         <h2 id="machining-heading" className="m3-card__title">Planos de Mecanizado</h2>
@@ -39,14 +53,6 @@ export function MachiningSheetView({
       </section>
     );
   }
-
-  const activeSheet =
-    sheets.find((s) => s.pieceId === selectedPieceId) ?? sheets[0]!;
-
-  const svgContent = renderPieceMachiningSvg(activeSheet, activeFace, {
-    svgWidth: 680,
-    svgHeight: 440,
-  });
 
   const activeOps =
     activeFace === 'face-A'

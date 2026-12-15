@@ -30,6 +30,7 @@ import {
   exportMarmoleriaPdf,
   exportMachiningSheetPdf,
   exportMachiningSheetToDxf,
+  buildAuxiliaryGaugeCutPieces,
   type BillOfMaterials,
   type ModuleToConsolidate,
   type ConsolidatedPiece,
@@ -131,37 +132,12 @@ export function useModuleExports(params: UseModuleExportsParams) {
     const includeGauges = Boolean(projectConfig?.nesting?.includeAssemblyGaugesInCutPlan);
     const auxPieces: ResolvedPieceWithCutSize[] = [];
     if (includeGauges) {
-      const pushGaugeStrips = (prefix: string, gauges: NonNullable<ModuleToConsolidate['gauges']>) => {
-        for (const g of gauges) {
-          const stripCount = Math.min(2, Math.max(1, g.occurrences.length));
-          for (let i = 0; i < stripCount; i++) {
-            const suffix = stripCount > 1 ? `-${i + 1}` : '';
-            auxPieces.push({
-              id: `${prefix}${g.piece.id}${suffix}`,
-              role: g.piece.role,
-              materialId: g.piece.materialId,
-              contour: g.piece.contour,
-              thicknessMm: g.piece.thicknessMm,
-              faces: g.piece.faces,
-              structural: g.piece.structural,
-              referenceFace: g.piece.referenceFace,
-              isAuxiliary: true,
-              positionMm: { x: 0, y: 0, z: 0 },
-              dimensionsMm: { width: g.clearSpanMm, height: g.widthMm },
-              cutDimensionsMm: { width: g.clearSpanMm, height: g.widthMm },
-              cutContour: g.piece.contour,
-              bandedEdges: [],
-            });
-          }
-        }
-      };
-
       if (isGlobal) {
         for (const mod of targetModules) {
-          if (mod.gauges) pushGaugeStrips(`${mod.moduleId}__`, mod.gauges);
+          if (mod.gauges) auxPieces.push(...buildAuxiliaryGaugeCutPieces(mod.gauges, `${mod.moduleId}__`));
         }
       } else if (assemblySheet?.gauges) {
-        pushGaugeStrips('', assemblySheet.gauges);
+        auxPieces.push(...buildAuxiliaryGaugeCutPieces(assemblySheet.gauges, ''));
       }
     }
 

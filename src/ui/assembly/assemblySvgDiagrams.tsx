@@ -4,6 +4,9 @@ import {
   type ResolvedPiece,
   type ResolvedPieceWithCutSize,
   determinePieceSpatialSize,
+  calculateExplodedBoxes,
+  type SpatialPieceBox,
+  type ModuleSpatialBounds,
 } from '../../resolver';
 import { DEFAULT_UI_CONFIG } from '../../config';
 import {
@@ -87,9 +90,39 @@ export function renderExplodedSvg(
     return currentStep.piecesInvolved.includes(pieceId);
   };
 
-  // Base displacement distance scaled by ratio
-  const baseDist = 170 * explosionRatio;
+  const modW = sheet.moduleDimensionsMm.width || 600;
   const modH = sheet.moduleDimensionsMm.height || 800;
+  const modD = sheet.moduleDimensionsMm.depth || 560;
+
+  const rawSpatialBoxes: SpatialPieceBox[] = sheet.explodedMap.map((expItem) => {
+    const origPiece = pieceMap.get(expItem.pieceId);
+    const origPos = origPiece?.positionMm ?? { x: 0, y: 0, z: 0 };
+    const spatialSize = origPiece
+      ? determinePieceSpatialSize(origPiece)
+      : { x: expItem.dimensionsMm.width, y: expItem.dimensionsMm.height, z: expItem.dimensionsMm.thickness };
+    return {
+      pieceId: expItem.pieceId,
+      role: expItem.role,
+      materialId: origPiece?.materialId ?? '',
+      thicknessMm: expItem.dimensionsMm.thickness,
+      positionMm: origPos,
+      sizeMm: spatialSize,
+      centerMm: {
+        x: origPos.x + spatialSize.x / 2,
+        y: origPos.y + spatialSize.y / 2,
+        z: origPos.z + spatialSize.z / 2,
+      },
+    };
+  });
+
+  const bounds: ModuleSpatialBounds = {
+    min: { x: 0, y: 0, z: 0 },
+    max: { x: modW, y: modH, z: modD },
+    center: { x: modW / 2, y: modH / 2, z: modD / 2 },
+    size: { x: modW, y: modH, z: modD },
+  };
+
+  const explodedBoxes = calculateExplodedBoxes(rawSpatialBoxes, bounds, explosionRatio, 170);
 
   interface ProjectedPiece {
     item: (typeof sheet.explodedMap)[0];
@@ -116,71 +149,14 @@ export function renderExplodedSvg(
 
   const intermediatePieces: IntermediatePiece[] = [];
 
-  for (const expItem of sheet.explodedMap) {
-    const origPiece = pieceMap.get(expItem.pieceId);
-    const origPos = origPiece?.positionMm ?? { x: 0, y: 0, z: 0 };
-    const spatialSize = origPiece
-      ? determinePieceSpatialSize(origPiece)
-      : { x: expItem.dimensionsMm.width, y: expItem.dimensionsMm.height, z: expItem.dimensionsMm.thickness };
-
-    const r = expItem.role.toLowerCase();
-    let dx = 0, dy = 0, dz = 0;
-
-    if (r.includes('side-left') || (r.includes('side') && r.includes('1') && !r.includes('box'))) {
-      dx = -baseDist * 1.35;
-    } else if (r.includes('side-right') || (r.includes('side') && r.includes('2') && !r.includes('box'))) {
-      dx = baseDist * 1.35;
-    } else if (r.includes('bottom') && !r.includes('box')) {
-      dy = -baseDist * 1.15;
-    } else if (r.includes('top') || r.includes('roof')) {
-      dy = baseDist * 1.15;
-    } else if (r.includes('rail-front')) {
-      dy = baseDist * 0.95;
-      dz = -baseDist * 0.7;
-    } else if (r.includes('rail-back')) {
-      dy = baseDist * 0.95;
-      dz = baseDist * 0.7;
-    } else if (r.includes('rail')) {
-      dy = baseDist * 0.95;
-    } else if (r.includes('back') && !r.includes('box')) {
-      dz = -baseDist * 1.6;
-    } else if (r.includes('door')) {
-      dz = baseDist * 2.1;
-      if (r.includes('left') || r.includes('1')) dx = -baseDist * 0.35;
-      if (r.includes('right') || r.includes('2')) dx = baseDist * 0.35;
-    } else if (r.includes('drawer-front')) {
-      dz = baseDist * 2.3;
-    } else if (r.includes('drawer-box') || r.includes('box-')) {
-      const forwardDist = baseDist * 1.8;
-      dz = forwardDist;
-      if (r.includes('side-left') || r.includes('box-side-l')) dx = -baseDist * 0.45;
-      else if (r.includes('side-right') || r.includes('box-side-r')) dx = baseDist * 0.45;
-      else if (r.includes('bottom') || r.includes('box-bottom')) dy = -baseDist * 0.35;
-      else if (r.includes('back') || r.includes('box-back')) dz = forwardDist - baseDist * 0.45;
-    } else if (r.includes('shelf')) {
-      const isUpper = (origPos.y + spatialSize.y / 2) > modH / 2;
-      dy = (isUpper ? 0.4 : -0.4) * baseDist;
-      dz = baseDist * 0.3;
-    } else if (r.includes('partition')) {
-      dz = baseDist * 0.35;
-    } else if (r.includes('plinth')) {
-      dy = -baseDist * 1.7;
-    } else {
-      const cx = sheet.moduleDimensionsMm.width / 2;
-      const cy = sheet.moduleDimensionsMm.height / 2;
-      const cz = sheet.moduleDimensionsMm.depth / 2;
-      const vx = (origPos.x + spatialSize.x / 2) - cx;
-      const vy = (origPos.y + spatialSize.y / 2) - cy;
-      const vz = (origPos.z + spatialSize.z / 2) - cz;
-      const len = Math.hypot(vx, vy, vz) || 1;
-      dx = (vx / len) * baseDist;
-      dy = (vy / len) * baseDist;
-      dz = (vz / len) * baseDist;
-    }
-
-    const posX = origPos.x + dx;
-    const posY = origPos.y + dy;
-    const posZ = origPos.z + dz;
+  for (let i = 0; i < sheet.explodedMap.length; i++) {
+    const expItem = sheet.explodedMap[i]!;
+    const box = explodedBoxes[i]!;
+    const origPos = box.positionMm;
+    const spatialSize = box.sizeMm;
+    const posX = box.explodedPositionMm.x;
+    const posY = box.explodedPositionMm.y;
+    const posZ = box.explodedPositionMm.z;
 
     const sx = Math.max(12, spatialSize.x);
     const sy = Math.max(12, spatialSize.y);

@@ -212,13 +212,14 @@ export function Viewport3D(props: Viewport3DProps): ReactElement {
   const pieceGroupRef = useRef<THREE.Group | null>(null);
 
   const [webGlSupported, setWebGlSupported] = useState<boolean>(true);
-  const [wireframe, setWireframe] = useState<boolean>(false);
   const [showLines, setShowLines] = useState<boolean>(
     props.initialShowLines ?? DEFAULT_UI_CONFIG.showLinesByDefault ?? true,
   );
   const [colorByRole, setColorByRole] = useState<boolean>(
     props.initialColorByRole ?? DEFAULT_UI_CONFIG.colorByRoleByDefault ?? false,
   );
+  const colorByRoleRef = useRef(colorByRole);
+  colorByRoleRef.current = colorByRole;
   const [machiningMode, setMachiningMode] = useState<MachiningDisplayMode>(
     props.initialMachiningMode ?? DEFAULT_UI_CONFIG.machiningDisplayModeDefault ?? 'auto',
   );
@@ -367,7 +368,7 @@ export function Viewport3D(props: Viewport3DProps): ReactElement {
     // Lights
     const ambientLight = new THREE.AmbientLight(
       0xffffff,
-      colorByRole
+      colorByRoleRef.current
         ? (DEFAULT_UI_CONFIG.viewerLighting?.ambientColorByRole ?? 1.25)
         : (DEFAULT_UI_CONFIG.viewerLighting?.ambientStandard ?? 0.85),
     );
@@ -377,7 +378,7 @@ export function Viewport3D(props: Viewport3DProps): ReactElement {
     const hemiLight = new THREE.HemisphereLight(
       0xffffff,
       0x8899a6,
-      colorByRole
+      colorByRoleRef.current
         ? (DEFAULT_UI_CONFIG.viewerLighting?.hemiColorByRole ?? 0.65)
         : (DEFAULT_UI_CONFIG.viewerLighting?.hemiStandard ?? 0.35),
     );
@@ -1020,10 +1021,7 @@ export function Viewport3D(props: Viewport3DProps): ReactElement {
       const isPriorAssembled = isStepModeActive && assembledPieceIds ? assembledPieceIds.includes(item.pieceId) : false;
       const isFuturePiece = isStepModeActive && !isStepActive && !isPriorAssembled;
 
-      const currentTheme: 'light' | 'dark' =
-        typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'dark'
-          ? 'dark'
-          : 'light';
+      const currentTheme: 'light' | 'dark' = resolvedTheme === 'dark' ? 'dark' : 'light';
       const pbrStyle = resolvePiecePbrStyle(
         item.role,
         item.materialId,
@@ -1048,7 +1046,6 @@ export function Viewport3D(props: Viewport3DProps): ReactElement {
           : pbrStyle.color,
         roughness: isFuturePiece ? 0.9 : pbrStyle.roughness,
         metalness: isFuturePiece ? 0.05 : pbrStyle.metalness,
-        wireframe,
         emissive: isFuturePiece ? 0x000000 : emissiveColor,
         emissiveIntensity: isFuturePiece ? 0.0 : emissiveIntensity,
         transparent: isFuturePiece,
@@ -1203,7 +1200,7 @@ export function Viewport3D(props: Viewport3DProps): ReactElement {
       cameraRef.current.lookAt(fit.target.x, fit.target.y, fit.target.z);
       prevTargetRef.current = { ...fit.target };
     }
-  }, [boxes, bounds, explodedRatio, selectedPieceId, wireframe, showLines, colorByRole, machiningMode, kinematicBoxes, machiningSheets, countertopCalculation, resolvedTheme, pieces, showDimensions, showEdgeBands, pieceEdgeBandOverrides, activeStepPieceIds, assembledPieceIds]);
+  }, [boxes, bounds, explodedRatio, selectedPieceId, showLines, colorByRole, machiningMode, kinematicBoxes, machiningSheets, countertopCalculation, resolvedTheme, pieces, showDimensions, showEdgeBands, pieceEdgeBandOverrides, activeStepPieceIds, assembledPieceIds]);
 
   // Handle auto-fit / zoom to fit module
   const handleFitCamera = useCallback(() => {
@@ -1242,7 +1239,7 @@ export function Viewport3D(props: Viewport3DProps): ReactElement {
   }, [colorByRole]);
 
   // Camera presets
-  const setCameraView = (type: CameraPresetView) => {
+  const setCameraView = useCallback((type: CameraPresetView) => {
     const camera = cameraRef.current;
     if (!camera) return;
     const maxDim = Math.max(bounds.size.x, bounds.size.y, bounds.size.z, 600);
@@ -1275,14 +1272,14 @@ export function Viewport3D(props: Viewport3DProps): ReactElement {
     camera.lookAt(bounds.center.x, bounds.center.y, bounds.center.z);
     prevTargetRef.current = { ...bounds.center };
     userHasMovedCameraRef.current = true;
-  };
+  }, [bounds]);
 
   // React to programmatic camera preset view triggers (e.g. from Assembly Guide)
   useEffect(() => {
     if (cameraPresetTrigger) {
       setCameraView(cameraPresetTrigger.view);
     }
-  }, [cameraPresetTrigger]);
+  }, [cameraPresetTrigger, setCameraView]);
 
   return (
     <section aria-labelledby="viewport-heading" className="m3-card viewport-3d-card">
@@ -1530,8 +1527,6 @@ export function Viewport3D(props: Viewport3DProps): ReactElement {
       {!hideToolbar && (
         <ViewerToolbar
           onSetCameraView={setCameraView}
-          wireframe={wireframe}
-          onToggleWireframe={() => setWireframe(!wireframe)}
           showLines={showLines}
           onToggleShowLines={() => setShowLines(!showLines)}
           colorByRole={colorByRole}

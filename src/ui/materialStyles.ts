@@ -33,8 +33,6 @@ export function resolveSelectedPieceStyle(theme: 'light' | 'dark' = 'light'): Pi
   };
 }
 
-export const M3_SELECTED_PIECE_STYLE: PiecePbrStyle = resolveSelectedPieceStyle('light');
-
 export const COUNTERTOP_PBR_STYLES: Record<string, PiecePbrStyle> = {
   'ct-granite-gris-mara-20': {
     color: 0x64748b, // Granite Gris Mara (slate stone)

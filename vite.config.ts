@@ -44,6 +44,7 @@ export default defineConfig(({ mode }) => {
     test: {
       globals: true,
       environment: 'jsdom',
+      include: ['tests/**/*.{test,spec}.{ts,tsx}'],
     },
     build: {
       chunkSizeWarningLimit: 700,

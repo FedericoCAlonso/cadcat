@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, type ReactElement } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, type ReactElement } from 'react';
 import {
   type AssemblySheet,
   type AssemblyGauge,
@@ -18,6 +18,7 @@ import { AssemblyDiagramModal } from './AssemblyDiagramModal';
 import { M3ToggleRow } from './M3ToggleRow';
 import { renderExplodedSvg, renderPanelDetailSvg, renderAssemblySvg } from './assembly/assemblySvgDiagrams';
 import { translateAssemblyPhase } from '../i18n';
+import { triggerBrowserDownload } from './browserDownload';
 
 export interface AssemblySheetViewProps {
   assemblySheet: AssemblySheet | null;
@@ -127,23 +128,25 @@ export function AssemblySheetView({
     }
   }, [explodedRatio]);
 
+  const explosionRatioRef = useRef<number>(explosionRatio);
+  explosionRatioRef.current = explosionRatio;
+  const explosionDirectionRef = useRef<1 | -1>(1);
+
   useEffect(() => {
     if (!isAnimating) return;
-    let forward = true;
     const interval = setInterval(() => {
-      setExplosionRatio((prev) => {
-        let next = prev + (forward ? 0.025 : -0.025);
-        if (next >= 1.0) {
-          next = 1.0;
-          forward = false;
-        } else if (next <= 0.05) {
-          next = 0.05;
-          forward = true;
-        }
-        const rounded = Math.round(next * 100) / 100;
-        onExplodedRatioChange?.(rounded);
-        return rounded;
-      });
+      let next = explosionRatioRef.current + explosionDirectionRef.current * 0.025;
+      if (next >= 1.0) {
+        next = 1.0;
+        explosionDirectionRef.current = -1;
+      } else if (next <= 0.05) {
+        next = 0.05;
+        explosionDirectionRef.current = 1;
+      }
+      const rounded = Math.round(next * 100) / 100;
+      explosionRatioRef.current = rounded;
+      setExplosionRatio(rounded);
+      onExplodedRatioChange?.(rounded);
     }, 40);
     return () => clearInterval(interval);
   }, [isAnimating, onExplodedRatioChange]);
@@ -154,7 +157,12 @@ export function AssemblySheetView({
     (pieces && pieces.some((p) => p.role === 'wall-shelf'))
   );
 
-  if (isWallShelving) {
+  const wallShelvingData = useMemo<{
+    wallDef: WallShelvingDefinition;
+    activeOutput: WallShelvingOutput;
+    svgHtml: string;
+  } | null>(() => {
+    if (!isWallShelving) return null;
     const wallDef: WallShelvingDefinition = wallShelvingDefinition ?? (() => {
       const wallShelfPieces = pieces?.filter((p) => p.role === 'wall-shelf') ?? [];
       const first = wallShelfPieces[0];
@@ -190,6 +198,11 @@ export function AssemblySheetView({
 
     const activeOutput = wallShelvingOutput ?? buildWallShelving(wallDef);
     const svgHtml = generateInstallationSheetSvg(activeOutput, wallDef);
+    return { wallDef, activeOutput, svgHtml };
+  }, [isWallShelving, wallShelvingDefinition, wallShelvingOutput, pieces]);
+
+  if (isWallShelving && wallShelvingData) {
+    const { wallDef, activeOutput, svgHtml } = wallShelvingData;
 
     return (
       <section aria-labelledby="wall-assembly-heading" className="m3-card assembly-sheet-card">
@@ -336,7 +349,7 @@ export function AssemblySheetView({
       return;
     }
     const doc = exportAssemblyGuidePdf(assemblySheet);
-    doc.save(`assembly_guide_${assemblySheet.moduleId}.pdf`);
+    triggerBrowserDownload(`assembly_guide_${assemblySheet.moduleId}.pdf`, doc.output('blob'), 'application/pdf');
   }
 
   const allDone = completedSteps.size === assemblySheet.steps.length;

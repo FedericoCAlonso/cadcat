@@ -2,6 +2,7 @@ import {
   type EdgeBand,
   type Joint,
 } from '../model';
+import defaultProjectConfigJson from '../config/defaultProjectConfig.json';
 import { type ResolvedModule, type ResolvedPiece } from './resolver';
 import {
   calculatePieceCutSize,
@@ -55,17 +56,24 @@ export interface BillOfMaterials {
   totalHardwareCount: number;
 }
 
+const DEFAULT_MAX_SPAN_WITHOUT_CENTER_DRILL_MM =
+  defaultProjectConfigJson.machining.maxSpanWithoutCenterDrillMm ?? 600;
+
 /**
  * Determine the hardware units needed for a joint based on kind and length.
  */
-export function getHardwareCountForJoint(jointKind: string, contactLengthMm?: number): number {
+export function getHardwareCountForJoint(
+  jointKind: string,
+  contactLengthMm?: number,
+  maxSpanWithoutCenterDrillMm: number = DEFAULT_MAX_SPAN_WITHOUT_CENTER_DRILL_MM,
+): number {
   switch (jointKind) {
     case 'confirmat':
     case 'cam-dowel':
     case 'dowel':
     case 'screw':
     case 'dowel-and-confirmat':
-      if (contactLengthMm && contactLengthMm > 600) {
+      if (contactLengthMm && contactLengthMm > maxSpanWithoutCenterDrillMm) {
         return 3;
       }
       return 2;
@@ -192,6 +200,8 @@ export function generateBOMEdgeBands(
 export function generateBOMHardware(
   resolvedModule: { joints: Joint[] } | ResolvedModule,
   jointStrategy?: string,
+  pieceJointOverrides?: Record<string, string>,
+  maxSpanWithoutCenterDrillMm: number = DEFAULT_MAX_SPAN_WITHOUT_CENTER_DRILL_MM,
 ): BOMHardwareItem[] {
   const counts = new Map<string, { name: string; jointKind: string; count: number }>();
 
@@ -206,12 +216,16 @@ export function generateBOMHardware(
   };
 
   for (const joint of resolvedModule.joints) {
+    const overrideA = pieceJointOverrides?.[joint.a.pieceId];
+    const overrideB = pieceJointOverrides?.[joint.b.pieceId];
+    const pieceOverride = overrideA ?? overrideB;
+    const baseKind = pieceOverride ?? joint.kind;
     const effectiveKind =
-      joint.kind === 'confirmat' && jointStrategy ? jointStrategy : joint.kind;
+      !pieceOverride && baseKind === 'confirmat' && jointStrategy ? jointStrategy : baseKind;
     const contactLengthMm = joint.region ? joint.region.end - joint.region.start : undefined;
 
     if (effectiveKind === 'dowel-and-confirmat') {
-      const units = getHardwareCountForJoint('confirmat', contactLengthMm);
+      const units = getHardwareCountForJoint('confirmat', contactLengthMm, maxSpanWithoutCenterDrillMm);
       const confMeta = getHardwareMetadata('confirmat');
       const dowelMeta = getHardwareMetadata('dowel');
       if (confMeta) addItem(confMeta.hardwareId, confMeta.name, 'confirmat', units);
@@ -224,7 +238,7 @@ export function generateBOMHardware(
       continue;
     }
 
-    const units = getHardwareCountForJoint(effectiveKind, contactLengthMm);
+    const units = getHardwareCountForJoint(effectiveKind, contactLengthMm, maxSpanWithoutCenterDrillMm);
     addItem(meta.hardwareId, meta.name, effectiveKind, units);
   }
 
@@ -281,10 +295,17 @@ export function generateBillOfMaterials(
   edgeBands: Map<string, EdgeBand> | EdgeBand[] | { edgeBands: EdgeBand[] },
   extraHardware?: BOMHardwareItem[],
   jointStrategy?: string,
+  pieceJointOverrides?: Record<string, string>,
+  maxSpanWithoutCenterDrillMm?: number,
 ): BillOfMaterials {
   const pieces = generateBOMPieces(resolvedModule.pieces, edgeBands);
   const edgeBandsSummary = generateBOMEdgeBands(resolvedModule.pieces, edgeBands);
-  const hardware = generateBOMHardware(resolvedModule, jointStrategy);
+  const hardware = generateBOMHardware(
+    resolvedModule,
+    jointStrategy,
+    pieceJointOverrides,
+    maxSpanWithoutCenterDrillMm,
+  );
   if (extraHardware && extraHardware.length > 0) {
     for (const extra of extraHardware) {
       if (extra.count <= 0) continue;

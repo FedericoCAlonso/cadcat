@@ -28,6 +28,12 @@ export {
 } from './anchorSolver';
 
 export {
+  THICK_BACKING_MIN_THICKNESS_MM,
+  DEFAULT_BACKING_THICKNESS_MM,
+  DEFAULT_BACKING_GROOVE_DISTANCE_MM,
+} from './backingReserve';
+
+export {
   type ResolveTracksResult,
   type SubdivideBayResult,
   resolveTracks,

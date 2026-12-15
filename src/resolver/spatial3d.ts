@@ -573,3 +573,111 @@ export function calculateKinematicBoxes(
     };
   });
 }
+
+export interface AppendCountertopSpatialBoxesInput {
+  boxes: SpatialPieceBox[];
+  bounds: ModuleSpatialBounds;
+  countertopDefinition: {
+    id: string;
+    widthMm: number;
+    depthMm: number;
+    frontOverhangMm: number;
+    leftOverhangMm: number;
+    backsplash: {
+      hasSplash: boolean;
+      heightMm: number;
+      thicknessMm: number;
+    };
+  };
+  countertopMaterial: {
+    id: string;
+    thicknessMm: number;
+  };
+  cabinetWidthMm: number;
+  cabinetHeightMm: number;
+  cabinetDepthMm: number;
+}
+
+/**
+ * Appends countertop slab and backsplash spatial boxes to a resolved module scene
+ * and recomputes the overall spatial bounding box.
+ */
+export function appendCountertopSpatialBoxes(
+  input: AppendCountertopSpatialBoxesInput,
+): { boxes: SpatialPieceBox[]; bounds: ModuleSpatialBounds } {
+  const {
+    boxes,
+    bounds,
+    countertopDefinition,
+    countertopMaterial,
+    cabinetWidthMm,
+    cabinetHeightMm,
+    cabinetDepthMm,
+  } = input;
+
+  const extraBoxes: SpatialPieceBox[] = [];
+  const slabThick = countertopMaterial.thicknessMm;
+  const slabW = countertopDefinition.widthMm;
+  const slabD = countertopDefinition.depthMm;
+  const slabX = -countertopDefinition.leftOverhangMm;
+  const slabY = cabinetHeightMm;
+  const slabZ = -countertopDefinition.frontOverhangMm;
+
+  extraBoxes.push({
+    pieceId: `${countertopDefinition.id}-slab`,
+    role: 'countertop',
+    materialId: countertopMaterial.id,
+    thicknessMm: slabThick,
+    positionMm: { x: slabX, y: slabY, z: slabZ },
+    sizeMm: { x: slabW, y: slabThick, z: slabD },
+    centerMm: { x: slabX + slabW / 2, y: slabY + slabThick / 2, z: slabZ + slabD / 2 },
+  });
+
+  if (countertopDefinition.backsplash.hasSplash) {
+    const splashH = countertopDefinition.backsplash.heightMm;
+    const splashThick = countertopDefinition.backsplash.thicknessMm;
+    const splashX = 0;
+    const splashY = cabinetHeightMm + slabThick;
+    const splashZ = cabinetDepthMm - splashThick;
+    extraBoxes.push({
+      pieceId: `${countertopDefinition.id}-splash-back`,
+      role: 'countertop-backsplash',
+      materialId: countertopMaterial.id,
+      thicknessMm: splashThick,
+      positionMm: { x: splashX, y: splashY, z: splashZ },
+      sizeMm: { x: cabinetWidthMm, y: splashH, z: splashThick },
+      centerMm: {
+        x: splashX + cabinetWidthMm / 2,
+        y: splashY + splashH / 2,
+        z: splashZ + splashThick / 2,
+      },
+    });
+  }
+
+  const allBoxes = [...boxes, ...extraBoxes];
+  let minX = bounds.min.x;
+  let minY = bounds.min.y;
+  let minZ = bounds.min.z;
+  let maxX = bounds.max.x;
+  let maxY = bounds.max.y;
+  let maxZ = bounds.max.z;
+
+  for (const b of extraBoxes) {
+    minX = Math.min(minX, b.positionMm.x);
+    minY = Math.min(minY, b.positionMm.y);
+    minZ = Math.min(minZ, b.positionMm.z);
+    maxX = Math.max(maxX, b.positionMm.x + b.sizeMm.x);
+    maxY = Math.max(maxY, b.positionMm.y + b.sizeMm.y);
+    maxZ = Math.max(maxZ, b.positionMm.z + b.sizeMm.z);
+  }
+
+  return {
+    boxes: allBoxes,
+    bounds: {
+      min: { x: minX, y: minY, z: minZ },
+      max: { x: maxX, y: maxY, z: maxZ },
+      center: { x: (minX + maxX) / 2, y: (minY + maxY) / 2, z: (minZ + maxZ) / 2 },
+      size: { x: maxX - minX, y: maxY - minY, z: maxZ - minZ },
+    },
+  };
+}

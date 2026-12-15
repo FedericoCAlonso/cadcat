@@ -1,4 +1,4 @@
-import { useRef, useEffect, useState, type ReactElement } from 'react';
+import { useRef, useEffect, useState, useCallback, type ReactElement } from 'react';
 
 /**
  * Tab item descriptor for the scroll fade tab bar.
@@ -43,13 +43,13 @@ export function ScrollFadeTabs<T extends string = string>({
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
 
-  const checkScroll = () => {
+  const checkScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
     const hasScroll = el.scrollWidth > el.clientWidth;
     setCanScrollLeft(hasScroll && el.scrollLeft > 4);
     setCanScrollRight(hasScroll && el.scrollLeft < el.scrollWidth - el.clientWidth - 4);
-  };
+  }, []);
 
   useEffect(() => {
     checkScroll();
@@ -62,7 +62,7 @@ export function ScrollFadeTabs<T extends string = string>({
       el.removeEventListener('scroll', checkScroll);
       window.removeEventListener('resize', checkScroll);
     };
-  }, [tabs]);
+  }, [tabs, checkScroll]);
 
   const handleTabClick = (tabId: T) => {
     onSelectTab(tabId);

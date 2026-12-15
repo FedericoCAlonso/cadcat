@@ -125,7 +125,6 @@ export interface ModuleFormProps {
   consolidatedCost?: ModuleCostSummary | null;
   isCostCalculating?: boolean;
   // Modular builder state & actions
-  isCustomModular?: boolean;
   roofType?: RoofType;
   jointPriority?: JointPriority;
   hasBacking?: boolean;
@@ -148,12 +147,6 @@ export interface ModuleFormProps {
     type: 'empty' | 'shelves' | 'drawer-stack' | 'doors' | 'pull-out-tray' | 'bi-fold-closure' | 'subdivided',
   ) => void;
   onBayContentChange?: (bayIndex: number, content: BayContent) => void;
-  onSubdividedAxisChange?: (bayIndex: number, axis: 'horizontal' | 'vertical') => void;
-  onSubdividedTracksChange?: (bayIndex: number, tracks: TrackSize[]) => void;
-  onSubdividedThicknessChange?: (bayIndex: number, thicknessMm: number) => void;
-  onSubdividedJointTypeChange?: (bayIndex: number, jointType: 'dado-groove' | 'confirmat') => void;
-  onSubdividedMaterialChange?: (bayIndex: number, materialId: string) => void;
-  onSubdividedCellContentChange?: (bayIndex: number, cellIndex: number, content: BayContent) => void;
   onAddShelf?: (bayIndex: number) => void;
   onRemoveShelf?: (bayIndex: number) => void;
   onShelfTypeChange?: (bayIndex: number, type: 'adjustable' | 'fixed') => void;
@@ -325,12 +318,6 @@ export function ModuleForm(props: ModuleFormProps): ReactElement {
     onActiveBayIndexChange,
     onBayContentTypeChange,
     onBayContentChange,
-    onSubdividedAxisChange: _onSubdividedAxisChange,
-    onSubdividedTracksChange: _onSubdividedTracksChange,
-    onSubdividedThicknessChange: _onSubdividedThicknessChange,
-    onSubdividedJointTypeChange: _onSubdividedJointTypeChange,
-    onSubdividedMaterialChange: _onSubdividedMaterialChange,
-    onSubdividedCellContentChange: _onSubdividedCellContentChange,
     onAddShelf,
     onRemoveShelf,
     onShelfTypeChange,
@@ -447,14 +434,15 @@ export function ModuleForm(props: ModuleFormProps): ReactElement {
 
   const rawThickness = materials?.find((m) => m.id === selectedMaterialId)?.thicknessMm;
   const matThickness = typeof rawThickness === 'number' ? rawThickness : 18;
+  const plinthDeduction = hasPlinth ? plinthHeightMm : 0;
   const estimatedBayCavityHeight = Math.max(
     100,
     Math.round(
       gridType === '2-bays-horizontal'
-        ? (height - 3 * matThickness) / 2
+        ? (height - plinthDeduction - 3 * matThickness) / 2
         : roofType === 'solid-panel'
-        ? height - 2 * matThickness
-        : height - matThickness,
+        ? height - plinthDeduction - 2 * matThickness
+        : height - plinthDeduction - matThickness,
     ),
   );
 
@@ -463,20 +451,20 @@ export function ModuleForm(props: ModuleFormProps): ReactElement {
   const activeBayHeight = activeBayBox?.height ?? estimatedBayCavityHeight;
   const activeBayDepth = activeBayBox?.depth ?? Math.max(100, Math.round(depth - 20));
 
-  const resolvedDrawerHeights = (() => {
+  const resolvedDrawerHeights = useMemo(() => {
     if (activeBay.type !== 'drawer-stack' || !activeBay.drawerTracks || activeBay.drawerTracks.length === 0) {
       return [];
     }
     const useTransoms = Boolean(activeBay.hasTransomDividers && activeBay.frontMount === 'inset');
     const res = resolveTracks(
-      estimatedBayCavityHeight,
+      activeBayHeight,
       activeBay.drawerTracks,
       useTransoms ? matThickness : 0,
     );
     return res.tracks.map((t) => t.sizeMm);
-  })();
+  }, [activeBay, activeBayHeight, matThickness]);
 
-  const resolvedShelfHeights = (() => {
+  const resolvedShelfHeights = useMemo(() => {
     if (activeBay.type !== 'shelves') {
       return [];
     }
@@ -485,9 +473,9 @@ export function ModuleForm(props: ModuleFormProps): ReactElement {
       activeBay.shelfTracks && activeBay.shelfTracks.length > 1
         ? activeBay.shelfTracks
         : Array.from({ length: Math.max(1, count) + 1 }, () => ({ type: 'fractional' as const, valueFr: 1 }));
-    const res = resolveTracks(estimatedBayCavityHeight, tracks, matThickness);
+    const res = resolveTracks(activeBayHeight, tracks, matThickness);
     return res.tracks.map((t) => t.sizeMm);
-  })();
+  }, [activeBay, activeBayHeight, matThickness]);
 
   const shelfQuickRecipes = useMemo(
     () => [

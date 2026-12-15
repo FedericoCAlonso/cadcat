@@ -350,6 +350,7 @@ export interface ProjectConfig {
   deflection: DeflectionConfig;
   hardware: HardwareConfig;
   features: FeaturesConfig;
+  commercialQuote: CommercialQuoteConfig;
 }
 ```
 
@@ -628,7 +629,7 @@ flowchart TD
         C5["Cálculo de Costos y Lista de Materiales (BOM)"]
     end
 
-    Entada --> Resolucion
+    Entrada --> Resolucion
     A1 & A2 & A3 & A4 --> B1 & B2 & B3 & B4 & B5 & B6
     B1 --> C1
     B2 & B3 --> C2 & C4
