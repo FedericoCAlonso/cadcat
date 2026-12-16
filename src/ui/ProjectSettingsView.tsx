@@ -9,6 +9,8 @@ import {
 import { loadDefaultProjectConfigFile } from '../config';
 import { CatalogManagerView } from './CatalogManagerView';
 import { M3ToggleRow } from './M3ToggleRow';
+import type { PersistenceStatus } from './viewmodel/useAutoSave';
+import type { StorageDurabilityInfo } from '../storage';
 
 const DEFAULT_SETTINGS_CONFIG: ProjectConfig = loadDefaultProjectConfigFile();
 
@@ -38,6 +40,12 @@ export interface ProjectSettingsViewProps {
   onDeleteHardware?: (id: string) => Promise<void>;
   onResetCatalogs?: () => Promise<void>;
   onForcePurgeCacheAndReload?: () => void;
+  persistenceStatus?: PersistenceStatus;
+  lastSavedAt?: string | null;
+  persistenceError?: string | null;
+  storageDurability?: StorageDurabilityInfo;
+  onRetryPersist?: () => void;
+  onRequestPersistence?: () => void;
   initialSection?: 'general' | 'machining' | 'catalog' | 'nesting' | 'costs';
 }
 
@@ -67,6 +75,12 @@ export function ProjectSettingsView({
   onDeleteHardware,
   onResetCatalogs,
   onForcePurgeCacheAndReload,
+  persistenceStatus,
+  lastSavedAt,
+  persistenceError,
+  storageDurability,
+  onRetryPersist,
+  onRequestPersistence,
 }: ProjectSettingsViewProps): ReactElement {
   const [activeSection, setActiveSection] = useState<'general' | 'machining' | 'catalog' | 'nesting' | 'costs'>(
     initialSection ?? 'machining'
@@ -950,6 +964,72 @@ export function ProjectSettingsView({
                   checked={config.features?.enableCncExport ?? false}
                   onChange={(checked) => updateFeature('enableCncExport', checked)}
                 />
+              </div>
+            </div>
+
+            {/* Local Persistence & Auto-Save Status */}
+            <div className="settings-group-card" style={{ gridColumn: '1 / -1' }}>
+              <h4 className="group-title">🛡️ Persistencia Local y Auto-guardado</h4>
+              <p style={{ fontSize: '0.85rem', color: 'var(--md-sys-color-on-surface-variant)', margin: '0.25rem 0 0.75rem', lineHeight: 1.4 }}>
+                Tus cambios se guardan automáticamente en la base de datos local del navegador y cuentan con respaldo instantáneo ante cierre inesperado en celular.
+              </p>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', fontSize: '0.86rem', marginBottom: '0.85rem' }}>
+                <div>
+                  <strong>Estado:</strong>{' '}
+                  {persistenceStatus === 'error' ? (
+                    <span style={{ color: 'var(--danger)', fontWeight: 700 }}>
+                      ⚠️ Error al guardar{persistenceError ? ` (${persistenceError})` : ''}
+                    </span>
+                  ) : persistenceStatus === 'saving' ? (
+                    <span>⏳ Guardando cambios...</span>
+                  ) : persistenceStatus === 'pending' ? (
+                    <span>● Cambios pendientes de sincronizar...</span>
+                  ) : (
+                    <span style={{ color: 'var(--primary)', fontWeight: 700 }}>
+                      ✓ Todo guardado{lastSavedAt ? ` (${new Date(lastSavedAt).toLocaleTimeString()})` : ''}
+                    </span>
+                  )}
+                </div>
+                <div>
+                  <strong>Protección del navegador:</strong>{' '}
+                  {storageDurability?.persisted ? (
+                    <span style={{ color: 'var(--primary)', fontWeight: 700 }}>🔒 Persistente / Protegido</span>
+                  ) : storageDurability?.supported ? (
+                    <span>Estándar (puede solicitarse protección contra limpieza del SO)</span>
+                  ) : (
+                    <span>No disponible en este entorno</span>
+                  )}
+                </div>
+                {typeof storageDurability?.usageBytes === 'number' && (
+                  <div style={{ color: 'var(--md-sys-color-on-surface-variant)' }}>
+                    <strong>Espacio usado:</strong> {(storageDurability.usageBytes / (1024 * 1024)).toFixed(2)} MB
+                    {typeof storageDurability.quotaBytes === 'number' && storageDurability.quotaBytes > 0
+                      ? ` de ${(storageDurability.quotaBytes / (1024 * 1024)).toFixed(0)} MB`
+                      : ''}
+                  </div>
+                )}
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                {onRetryPersist && (
+                  <button
+                    type="button"
+                    className="m3-button m3-button--filled"
+                    style={{ minHeight: '48px' }}
+                    onClick={onRetryPersist}
+                  >
+                    💾 Guardar ahora
+                  </button>
+                )}
+                {onRequestPersistence && storageDurability?.supported && !storageDurability?.persisted && (
+                  <button
+                    type="button"
+                    className="m3-button m3-button--tonal"
+                    style={{ minHeight: '48px' }}
+                    onClick={onRequestPersistence}
+                  >
+                    🔒 Proteger datos en este dispositivo
+                  </button>
+                )}
               </div>
             </div>
 

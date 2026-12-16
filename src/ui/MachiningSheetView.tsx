@@ -1,4 +1,4 @@
-import { useState, useMemo, type ReactElement } from 'react';
+import { useState, useMemo, useEffect, type ReactElement } from 'react';
 import {
   renderPieceMachiningSvg,
   getFaceSemanticLabel,
@@ -6,6 +6,7 @@ import {
 } from '../resolver';
 import { usePanZoom } from './usePanZoom';
 import { translatePieceRole } from './localization';
+import { AssemblyDiagramModal } from './AssemblyDiagramModal';
 
 export interface MachiningSheetViewProps {
   sheets: PieceMachiningSheet[];
@@ -27,17 +28,23 @@ export function MachiningSheetView({
   onExportDxf,
 }: MachiningSheetViewProps): ReactElement {
   const [activeFace, setActiveFace] = useState<'face-A' | 'face-B'>('face-A');
+  const [isModalOpen, setIsModalOpen] = useState(false);
   const panZoom = usePanZoom({ minZoom: 0.4, maxZoom: 5.0, zoomStep: 1.25 });
+  const { resetView } = panZoom;
 
   const activeSheet =
     sheets.find((s) => s.pieceId === selectedPieceId) ?? sheets[0];
+
+  const activeSheetId = activeSheet?.pieceId;
+  useEffect(() => {
+    resetView();
+  }, [activeSheetId, activeFace, resetView]);
 
   const svgContent = useMemo(
     () =>
       activeSheet
         ? renderPieceMachiningSvg(activeSheet, activeFace, {
-            svgWidth: 680,
-            svgHeight: 440,
+            fitContent: true,
           })
         : '',
     [activeSheet, activeFace],
@@ -122,13 +129,19 @@ export function MachiningSheetView({
       {/* 4. Technical SVG Drawing Box with CAD Pan & Zoom (Visual Inspection Area) */}
       <div
         className="machining-drawing-container"
-        style={{ position: 'relative', overflow: 'hidden', touchAction: 'none' }}
+        style={{
+          position: 'relative',
+          overflow: 'hidden',
+          touchAction: panZoom.zoom > 1 ? 'none' : 'pan-y',
+        }}
         onWheel={panZoom.handleWheel}
         onTouchStart={panZoom.handleTouchStart}
         onTouchMove={panZoom.handleTouchMove}
         onTouchEnd={panZoom.handleTouchEnd}
         onPointerDown={(e) => {
-          panZoom.startPan(e.clientX, e.clientY);
+          if (panZoom.zoom > 1 || e.pointerType === 'mouse') {
+            panZoom.startPan(e.clientX, e.clientY);
+          }
         }}
         onPointerMove={(e) => {
           if (panZoom.isPanning) {
@@ -147,9 +160,12 @@ export function MachiningSheetView({
           className="cad-floating-toolbar"
           style={{
             display: 'flex',
-            justifyContent: 'flex-end',
+            justifyContent: 'space-between',
+            alignItems: 'center',
             gap: '4px',
             flexWrap: 'wrap',
+            width: '100%',
+            boxSizing: 'border-box',
             backgroundColor: 'var(--md-sys-color-surface-container-high)',
             padding: '4px 8px',
             borderBottom: '1px solid var(--md-sys-color-outline-variant)',
@@ -157,49 +173,63 @@ export function MachiningSheetView({
         >
           <button
             type="button"
-            className="m3-btn m3-btn--small m3-btn--tonal cad-zoom-btn"
-            onClick={panZoom.zoomIn}
-            title="Acercar Zoom [Rueda del mouse]"
-            aria-label="Acercar zoom"
+            className="m3-btn m3-btn--small m3-btn--filled"
+            onClick={() => setIsModalOpen(true)}
+            title="Abrir plano taller en pantalla completa con zoom táctil"
+            aria-label="Ampliar plano taller en pantalla completa"
+            style={{ fontSize: '0.78rem', fontWeight: 600 }}
           >
-            ➕
+            🔍 Ampliar
           </button>
-          <button
-            type="button"
-            className="m3-btn m3-btn--small m3-btn--tonal cad-zoom-btn"
-            onClick={panZoom.zoomOut}
-            title="Alejar Zoom"
-            aria-label="Alejar zoom"
-          >
-            ➖
-          </button>
-          <button
-            type="button"
-            className="m3-btn m3-btn--small m3-btn--tonal"
-            style={{ padding: '0.15rem 0.5rem', fontSize: '0.75rem' }}
-            onClick={panZoom.fitView}
-            title="Ajustar a pantalla"
-          >
-            ⛶ Ajustar
-          </button>
-          <button
-            type="button"
-            className="m3-btn m3-btn--small m3-btn--outlined"
-            style={{ padding: '0.15rem 0.5rem', fontSize: '0.75rem', fontVariantNumeric: 'tabular-nums' }}
-            onClick={panZoom.resetView}
-            title="Restablecer escala 1:1"
-          >
-            {Math.round(panZoom.zoom * 100)}%
-          </button>
+
+          <div style={{ display: 'flex', gap: '4px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="m3-btn m3-btn--small m3-btn--tonal cad-zoom-btn"
+              onClick={panZoom.zoomIn}
+              title="Acercar Zoom [Rueda del mouse]"
+              aria-label="Acercar zoom"
+            >
+              ➕
+            </button>
+            <button
+              type="button"
+              className="m3-btn m3-btn--small m3-btn--tonal cad-zoom-btn"
+              onClick={panZoom.zoomOut}
+              title="Alejar Zoom"
+              aria-label="Alejar zoom"
+            >
+              ➖
+            </button>
+            <button
+              type="button"
+              className="m3-btn m3-btn--small m3-btn--tonal"
+              style={{ padding: '0.15rem 0.5rem', fontSize: '0.75rem' }}
+              onClick={panZoom.fitView}
+              title="Ajustar a pantalla"
+            >
+              ⛶ Ajustar
+            </button>
+            <button
+              type="button"
+              className="m3-btn m3-btn--small m3-btn--outlined"
+              style={{ padding: '0.15rem 0.5rem', fontSize: '0.75rem', fontVariantNumeric: 'tabular-nums' }}
+              onClick={panZoom.resetView}
+              title="Restablecer escala 1:1"
+            >
+              {Math.round(panZoom.zoom * 100)}%
+            </button>
+          </div>
         </div>
 
         <div
           className="machining-svg-wrapper"
+          onDoubleClick={() => setIsModalOpen(true)}
           style={{
             transform: `translate(${panZoom.pan.x}px, ${panZoom.pan.y}px) scale(${panZoom.zoom})`,
             transformOrigin: 'center center',
             transition: panZoom.isPanning ? 'none' : 'transform 0.1s ease-out',
-            cursor: panZoom.isPanning ? 'grabbing' : 'grab',
+            cursor: panZoom.isPanning ? 'grabbing' : panZoom.zoom > 1 ? 'grab' : 'zoom-in',
             userSelect: 'none',
           }}
           dangerouslySetInnerHTML={{ __html: svgContent }}
@@ -218,7 +248,7 @@ export function MachiningSheetView({
             <strong>Línea Dorada:</strong> Borde con tapacantos
           </span>
           <span className="legend-item" style={{ marginLeft: 'auto', fontStyle: 'italic', fontSize: '0.8rem' }}>
-            🖱️ Paneo: Arrastrar con mouse | 🔍 Zoom: Rueda o botones
+            👆 Toca «Ampliar» para ver a pantalla completa | 🔍 Zoom con botones o pellizco
           </span>
         </div>
       </div>
@@ -502,7 +532,150 @@ export function MachiningSheetView({
             </tbody>
           </table>
           </div>
+
+          {/* Mobile M3 Cards View for Edge Operations */}
+          <div className="m3-catalog-cards">
+            {activeSheet.edgeOperations.map((op, idx) => {
+              const faceLabels: Record<string, string> = {
+                'left-edge': 'Canto Izq. (Frente)',
+                'right-edge': 'Canto Der. (Trasero)',
+                'top-edge': 'Canto Superior',
+                'bottom-edge': 'Canto Inferior',
+              };
+              const friendlyEdge = faceLabels[op.faceId.toLowerCase()] ?? op.faceId;
+              const edgeCota =
+                op.faceId.toLowerCase().includes('left') || op.faceId.toLowerCase().includes('right')
+                  ? `Y = ${op.yMm} mm`
+                  : `X = ${op.xMm} mm`;
+              return (
+                <div key={op.id} className="m3-catalog-card">
+                  <div className="m3-catalog-card-header">
+                    <strong>#{idx + 1} {op.description}</strong>
+                    <span className="m3-badge m3-badge--neutral">Ø{op.diameterMm} mm</span>
+                  </div>
+                  <div className="m3-catalog-card-row">
+                    <span style={{ color: 'var(--md-sys-color-on-surface-variant)' }}>Canto:</span>
+                    <span>{friendlyEdge}</span>
+                  </div>
+                  <div className="m3-catalog-card-row">
+                    <span style={{ color: 'var(--md-sys-color-on-surface-variant)' }}>Cota en Canto:</span>
+                    <span className="cota-badge">{edgeCota}</span>
+                  </div>
+                  <div className="m3-catalog-card-row" style={{ fontSize: '0.8rem', color: 'var(--md-sys-color-on-surface-variant)' }}>
+                    <span>Profundidad: {op.depthMm} mm</span>
+                    <span>X: {op.xMm} | Y: {op.yMm} mm</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
+      )}
+
+      {/* Custom Operations Table & Mobile Cards (Grooves, Rebates, Cutouts, Edge Profiles) */}
+      {(() => {
+        const activeCustomOps = (activeSheet.customOperations ?? []).filter(
+          (op) => op.faceType === activeFace && op.kind !== 'drill',
+        );
+        if (activeCustomOps.length === 0) return null;
+
+        const formatCustomOp = (cop: (typeof activeCustomOps)[number]) => {
+          if (cop.kind === 'groove') {
+            return {
+              kindLabel: `Ranura (${cop.axis.toUpperCase()})`,
+              dims: `${cop.widthMm} × ${cop.depthMm} mm`,
+              cota: `${cop.axis === 'x' ? 'Y' : 'X'} = ${cop.offsetMm} mm`,
+            };
+          }
+          if (cop.kind === 'rebate') {
+            return {
+              kindLabel: `Rebaje (${cop.edge})`,
+              dims: `${cop.widthMm} × ${cop.depthMm} mm`,
+              cota: `Borde ${cop.edge}`,
+            };
+          }
+          if (cop.kind === 'cutout') {
+            return {
+              kindLabel: 'Fresado / Calado',
+              dims: `${cop.widthMm} × ${cop.heightMm} × ${cop.depthMm} mm`,
+              cota: `X: ${cop.xMm} mm | Y: ${cop.yMm} mm`,
+            };
+          }
+          if (cop.kind === 'edge-profile') {
+            return {
+              kindLabel: `Perfil (${cop.profileKind})`,
+              dims: `Ancho ${cop.widthMm} mm`,
+              cota: `Borde ${cop.edge}`,
+            };
+          }
+          return {
+            kindLabel: cop.kind,
+            dims: '—',
+            cota: '—',
+          };
+        };
+
+        return (
+          <div className="machining-table-container">
+            <h3 className="table-heading">
+              Ranuras, Rebajes y Fresados ({activeCustomOps.length})
+            </h3>
+            <div className="m3-table-responsive">
+              <table className="m3-table" aria-label="Tabla de ranuras, rebajes y fresados">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Operación</th>
+                    <th>Medidas</th>
+                    <th>Cota Datum (0,0)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {activeCustomOps.map((cop, idx) => {
+                    const info = formatCustomOp(cop);
+                    return (
+                      <tr key={cop.id}>
+                        <td>{idx + 1}</td>
+                        <td>{info.kindLabel}</td>
+                        <td>{info.dims}</td>
+                        <td><span className="cota-badge">{info.cota}</span></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div className="m3-catalog-cards">
+              {activeCustomOps.map((cop, idx) => {
+                const info = formatCustomOp(cop);
+                return (
+                  <div key={cop.id} className="m3-catalog-card">
+                    <div className="m3-catalog-card-header">
+                      <strong>#{idx + 1} {info.kindLabel}</strong>
+                      <span className="m3-badge m3-badge--neutral">{info.dims}</span>
+                    </div>
+                    <div className="m3-catalog-card-row">
+                      <span style={{ color: 'var(--md-sys-color-on-surface-variant)' }}>Cota Datum (0,0):</span>
+                      <span className="cota-badge">{info.cota}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
+
+      {isModalOpen && (
+        <AssemblyDiagramModal
+          title={`🛠️ ${translatePieceRole(activeSheet.role)} — ${getFaceSemanticLabel(activeSheet.role, activeFace)} (${activeSheet.dimensionsMm.width} × ${activeSheet.dimensionsMm.height} mm)`}
+          onClose={() => setIsModalOpen(false)}
+        >
+          <div
+            style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+            dangerouslySetInnerHTML={{ __html: svgContent }}
+          />
+        </AssemblyDiagramModal>
       )}
     </section>
   );

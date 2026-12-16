@@ -7,6 +7,7 @@ import {
   customDrillToDrillOperation,
 } from '../model/operation';
 import { translateRoleKey } from '../locales';
+import { DEFAULT_UI_CONFIG } from '../config';
 
 export interface SheetOperationItem {
   id: string;
@@ -255,31 +256,133 @@ export function getFaceSemanticLabel(role: string, face: 'face-A' | 'face-B'): s
   return isA ? 'Cara A (Frente)' : 'Cara B (Reverso)';
 }
 
+interface DistributedTick1D {
+  id: string;
+  rawPos: number;
+  renderedPos: number;
+  label: string;
+  shifted: boolean;
+}
+
+/**
+ * Pure 1D layout helper that distributes dimension tick labels along an axis
+ * without dropping distinct values or allowing overlaps.
+ */
+function distributeTicks1D(
+  ticks: Array<{ id: string; rawPos: number; label: string }>,
+  minPos: number,
+  maxPos: number,
+  minGap: number,
+): DistributedTick1D[] {
+  if (ticks.length === 0) return [];
+  const sorted = [...ticks]
+    .sort((a, b) => a.rawPos - b.rawPos)
+    .map((t) => ({
+      ...t,
+      renderedPos: Math.max(minPos, Math.min(maxPos, t.rawPos)),
+      shifted: false,
+    }));
+
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = sorted[i - 1]!;
+    const curr = sorted[i]!;
+    if (curr.renderedPos < prev.renderedPos + minGap) {
+      curr.renderedPos = prev.renderedPos + minGap;
+    }
+  }
+
+  const last = sorted[sorted.length - 1]!;
+  if (last.renderedPos > maxPos) {
+    last.renderedPos = maxPos;
+    for (let i = sorted.length - 2; i >= 0; i--) {
+      const next = sorted[i + 1]!;
+      const curr = sorted[i]!;
+      if (curr.renderedPos > next.renderedPos - minGap) {
+        curr.renderedPos = Math.max(minPos, next.renderedPos - minGap);
+      }
+    }
+  }
+
+  for (const item of sorted) {
+    item.shifted = Math.abs(item.renderedPos - item.rawPos) > 1.5;
+  }
+
+  return sorted;
+}
+
 /**
  * Renders an SVG technical drawing for Face A or Face B of a piece.
  */
 export function renderPieceMachiningSvg(
   sheet: PieceMachiningSheet,
   face: 'face-A' | 'face-B',
-  options: { svgWidth?: number; svgHeight?: number } = {},
+  options: {
+    svgWidth?: number;
+    svgHeight?: number;
+    fitContent?: boolean;
+    minFontSizePx?: number;
+    targetViewportWidthPx?: number;
+  } = {},
 ): string {
   const widthMm = sheet.dimensionsMm.width;
   const heightMm = sheet.dimensionsMm.height;
   const ops = face === 'face-A' ? sheet.faceAOperations : sheet.faceBOperations;
 
-  const targetWidth = options.svgWidth ?? 640;
-  const targetHeight = options.svgHeight ?? 420;
+  const fitContent = options.fitContent === true;
+  const hasTurnBanner = face === 'face-B' && sheet.requiresTurn;
+  const turnBannerH = hasTurnBanner ? 40 : 0;
 
-  const margin = 50;
-  const availableDrawW = targetWidth - 2 * margin;
-  const availableDrawH = targetHeight - 2 * margin - (face === 'face-B' && sheet.requiresTurn ? 40 : 0);
+  let targetWidth: number;
+  let targetHeight: number;
+  let scale: number;
+  let drawW: number;
+  let drawH: number;
+  let originX: number;
+  let originY: number;
 
-  const scale = Math.min(availableDrawW / widthMm, availableDrawH / heightMm, 1.2);
-  const drawW = widthMm * scale;
-  const drawH = heightMm * scale;
+  if (fitContent) {
+    const targetDrawW = 460;
+    const targetDrawH = 290;
+    scale = Math.min(
+      targetDrawW / Math.max(1, widthMm),
+      targetDrawH / Math.max(1, heightMm),
+    );
+    drawW = widthMm * scale;
+    drawH = heightMm * scale;
 
-  const originX = margin + (availableDrawW - drawW) / 2;
-  const originY = margin + (availableDrawH - drawH) / 2 + (face === 'face-B' && sheet.requiresTurn ? 40 : 0);
+    const marginL = 94;
+    const marginR = 54;
+    const marginT = 28 + turnBannerH;
+    const marginB = 82;
+
+    targetWidth = Math.ceil(marginL + drawW + marginR);
+    targetHeight = Math.ceil(marginT + drawH + marginB);
+    originX = marginL;
+    originY = marginT;
+  } else {
+    targetWidth = options.svgWidth ?? 640;
+    targetHeight = options.svgHeight ?? 420;
+    const margin = 50;
+    const availableDrawW = targetWidth - 2 * margin;
+    const availableDrawH = targetHeight - 2 * margin - turnBannerH;
+    scale = Math.min(availableDrawW / widthMm, availableDrawH / heightMm, 1.2);
+    drawW = widthMm * scale;
+    drawH = heightMm * scale;
+    originX = margin + (availableDrawW - drawW) / 2;
+    originY = margin + (availableDrawH - drawH) / 2 + turnBannerH;
+  }
+
+  const minFontPx =
+    options.minFontSizePx ?? DEFAULT_UI_CONFIG.machiningSheetMinFontSizePx ?? 11;
+  const targetVp =
+    options.targetViewportWidthPx ?? DEFAULT_UI_CONFIG.machiningSheetTargetCardWidthPx ?? 350;
+  const scaleRatio = fitContent ? Math.max(1, targetWidth / targetVp) : 1;
+
+  const dimFontSize = fitContent ? Math.max(minFontPx, Math.round(minFontPx * scaleRatio)) : 11;
+  const cotaFontSize = fitContent ? Math.max(10, Math.round(dimFontSize * 0.88)) : 8;
+  const calloutFontSize = fitContent ? Math.max(10, Math.round(dimFontSize * 0.86)) : 8;
+  const edgeLabelFontSize = fitContent ? Math.max(9.5, Math.round(dimFontSize * 0.8)) : 8;
+  const datumFontSize = fitContent ? Math.max(10, Math.round(dimFontSize * 0.9)) : 10;
 
   const svgParts: string[] = [];
 
@@ -288,10 +391,10 @@ export function renderPieceMachiningSvg(
   );
 
   // Turn banner for Face B
-  if (face === 'face-B' && sheet.requiresTurn) {
+  if (hasTurnBanner) {
     svgParts.push(`
-      <rect x="20" y="12" width="${targetWidth - 40}" height="32" rx="6" fill="#fff3cd" stroke="#ffc107" stroke-width="1.5" />
-      <text x="${targetWidth / 2}" y="32" text-anchor="middle" font-size="13" font-weight="bold" fill="#664d03">
+      <rect x="16" y="10" width="${targetWidth - 32}" height="30" rx="6" fill="#fff3cd" stroke="#ffc107" stroke-width="1.5" />
+      <text x="${targetWidth / 2}" y="29" text-anchor="middle" font-size="${Math.max(11, Math.min(14, dimFontSize))}" font-weight="bold" fill="#664d03">
         ⚠️ ATENCIÓN: GIRAR LA PIEZA PARA MECANIZAR CARA B
       </text>
     `);
@@ -302,8 +405,8 @@ export function renderPieceMachiningSvg(
     `<rect x="${originX}" y="${originY}" width="${drawW}" height="${drawH}" fill="var(--md-sys-color-surface-container-high, #e8eaed)" stroke="var(--md-sys-color-on-surface, #1f1f1f)" stroke-width="2" />`,
   );
 
-  // Banded Edges (highlighted with bold blue outline)
-  const bandStroke = '#0b57d0';
+  // Banded Edges (Latón Brass — matches legend "Línea Dorada: Borde con tapacantos")
+  const bandStroke = 'var(--accent, #b08a3e)';
   const bandWidth = 4;
   if (sheet.bandedEdges.top) {
     svgParts.push(
@@ -329,33 +432,43 @@ export function renderPieceMachiningSvg(
   // Datum Reference Origin Marker at bottom-left (originX, originY + drawH)
   const datumX = originX;
   const datumY = originY + drawH;
+  const datumLabelX = fitContent ? -8 : -8;
+  const datumLabelY = fitContent ? 68 : 18;
   svgParts.push(`
     <g transform="translate(${datumX}, ${datumY})">
       <circle cx="0" cy="0" r="4" fill="#ba1a1a" />
       <line x1="-12" y1="0" x2="25" y2="0" stroke="#ba1a1a" stroke-width="1.5" />
       <line x1="0" y1="12" x2="0" y2="-25" stroke="#ba1a1a" stroke-width="1.5" />
-      <text x="-8" y="18" font-size="10" font-weight="bold" fill="#ba1a1a">Datum (0,0)</text>
+      <text x="${datumLabelX}" y="${datumLabelY}" font-size="${datumFontSize}" font-weight="bold" fill="#ba1a1a">Datum (0,0)</text>
     </g>
   `);
 
   // Overall Dimensions and Edge Orientation Reference
+  const widthDimLineY = fitContent ? datumY + 42 : datumY + 24;
+  const widthDimTextY = fitContent ? datumY + 58 : datumY + 37;
+  const heightDimLineX = fitContent ? originX - 66 : originX - 30;
+  const heightDimTextX = fitContent ? originX - 78 : originX - 38;
+
   svgParts.push(`
-    <text x="${originX + drawW / 2}" y="${datumY + 28}" text-anchor="middle" font-size="11" font-weight="bold" fill="var(--md-sys-color-on-surface, #444746)">
+    <line x1="${originX}" y1="${widthDimLineY}" x2="${originX + drawW}" y2="${widthDimLineY}" stroke="var(--md-sys-color-outline, #747775)" stroke-width="1" />
+    <line x1="${originX}" y1="${widthDimLineY - 4}" x2="${originX}" y2="${widthDimLineY + 4}" stroke="var(--md-sys-color-outline, #747775)" stroke-width="1.2" />
+    <line x1="${originX + drawW}" y1="${widthDimLineY - 4}" x2="${originX + drawW}" y2="${widthDimLineY + 4}" stroke="var(--md-sys-color-outline, #747775)" stroke-width="1.2" />
+    <text x="${originX + drawW / 2}" y="${widthDimTextY}" text-anchor="middle" font-size="${dimFontSize}" font-weight="bold" fill="var(--md-sys-color-on-surface, #444746)">
       Ancho: ${widthMm} mm
     </text>
-    <text x="${originX - 28}" y="${originY + drawH / 2}" text-anchor="middle" font-size="11" font-weight="bold" fill="var(--md-sys-color-on-surface, #444746)" transform="rotate(-90, ${originX - 28}, ${originY + drawH / 2})">
+    <line x1="${heightDimLineX}" y1="${originY}" x2="${heightDimLineX}" y2="${datumY}" stroke="var(--md-sys-color-outline, #747775)" stroke-width="1" />
+    <line x1="${heightDimLineX - 4}" y1="${originY}" x2="${heightDimLineX + 4}" y2="${originY}" stroke="var(--md-sys-color-outline, #747775)" stroke-width="1.2" />
+    <line x1="${heightDimLineX - 4}" y1="${datumY}" x2="${heightDimLineX + 4}" y2="${datumY}" stroke="var(--md-sys-color-outline, #747775)" stroke-width="1.2" />
+    <text x="${heightDimTextX}" y="${originY + drawH / 2}" text-anchor="middle" font-size="${dimFontSize}" font-weight="bold" fill="var(--md-sys-color-on-surface, #444746)" transform="rotate(-90, ${heightDimTextX}, ${originY + drawH / 2})">
       Alto: ${heightMm} mm
     </text>
-    <text x="${originX + drawW / 2}" y="${datumY + 15}" text-anchor="middle" font-size="8" fill="var(--md-sys-color-on-surface-variant, #747775)">
-      Borde Inferior (Datum 0)
-    </text>
-    <text x="${originX + drawW / 2}" y="${originY - 8}" text-anchor="middle" font-size="8" fill="var(--md-sys-color-on-surface-variant, #747775)">
+    <text x="${originX + drawW / 2}" y="${originY - 8}" text-anchor="middle" font-size="${edgeLabelFontSize}" fill="var(--md-sys-color-on-surface-variant, #747775)">
       Borde Superior
     </text>
-    <text x="${originX - 6}" y="${originY - 8}" text-anchor="end" font-size="8" fill="var(--md-sys-color-on-surface-variant, #747775)">
+    <text x="${originX - 6}" y="${originY - 8}" text-anchor="end" font-size="${edgeLabelFontSize}" fill="var(--md-sys-color-on-surface-variant, #747775)">
       Borde Izq.
     </text>
-    <text x="${originX + drawW + 6}" y="${originY - 8}" text-anchor="start" font-size="8" fill="var(--md-sys-color-on-surface-variant, #747775)">
+    <text x="${originX + drawW + 6}" y="${originY - 8}" text-anchor="start" font-size="${edgeLabelFontSize}" fill="var(--md-sys-color-on-surface-variant, #747775)">
       Borde Der.
     </text>
   `);
@@ -394,12 +507,13 @@ export function renderPieceMachiningSvg(
         const gx = originX + cop.offsetMm * scale;
         const gy = originY + (cop.startMm ?? 0) * scale;
         const gh = (cop.lengthMm ? cop.lengthMm : (heightMm - (cop.startMm ?? 0))) * scale;
+        const grooveTextX = gx > originX + 24 ? gx - 6 : gx + gw + 10;
 
         svgParts.push(`
           <!-- Custom Groove (Y) -->
           <rect x="${gx}" y="${gy}" width="${gw}" height="${gh}" fill="#0b57d0" fill-opacity="0.22" stroke="#0b57d0" stroke-width="1.2" stroke-dasharray="4 2" />
           <line x1="${gx + gw / 2}" y1="${datumY}" x2="${gx + gw / 2}" y2="${datumY + 10}" stroke="#0b57d0" stroke-width="1" />
-          <text x="${gx + gw / 2}" y="${gy + gh / 2}" text-anchor="middle" font-size="7.5" font-weight="bold" fill="#0b57d0" transform="rotate(-90, ${gx + gw / 2}, ${gy + gh / 2})">
+          <text x="${grooveTextX}" y="${gy + gh / 2}" text-anchor="middle" font-size="${cotaFontSize}" font-weight="bold" fill="#0b57d0" transform="rotate(-90, ${grooveTextX}, ${gy + gh / 2})">
             Ranura ${cop.widthMm}x${cop.depthMm}mm (X: ${cop.offsetMm}mm)
           </text>
         `);
@@ -455,8 +569,8 @@ export function renderPieceMachiningSvg(
   }
 
   // Draw operations with collision-avoiding cota labels & callout boxes
-  const placedXTicks: number[] = [];
-  const placedYTicks: number[] = [];
+  const uniqueXTicks = new Map<number, { id: string; rawPos: number; label: string }>();
+  const uniqueYTicks = new Map<number, { id: string; rawPos: number; label: string }>();
   const placedCallouts: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
 
   for (let i = 0; i < ops.length; i++) {
@@ -480,15 +594,16 @@ export function renderPieceMachiningSvg(
       <circle cx="${hx}" cy="${hy}" r="1.5" fill="#ba1a1a" />
     `);
 
-    // Hole Callout Label — avoid overlapping existing callout boxes and edge ticks
-    const boxW = 48;
-    const boxH = 13;
+    // Hole Callout Label — sized to calloutFontSize & collision-free
+    const calloutText = `Ø${op.diameterMm}x${op.depthMm}${op.isThrough ? ' 🔄' : ''}`;
+    const boxW = Math.max(48, Math.round(calloutText.length * calloutFontSize * 0.62) + 10);
+    const boxH = Math.max(13, Math.round(calloutFontSize * 1.45));
     let calloutX = Math.max(originX + boxW / 2 + 4, Math.min(originX + drawW - boxW / 2 - 4, hx));
     let calloutY = hy - r - 5;
     if (calloutY - boxH < originY + 2) {
       calloutY = hy + r + boxH + 4;
     }
-    for (let attempt = 0; attempt < 6; attempt++) {
+    for (let attempt = 0; attempt < 8; attempt++) {
       const candidate = {
         x1: calloutX - boxW / 2 - 2,
         y1: calloutY - boxH - 1,
@@ -501,7 +616,7 @@ export function renderPieceMachiningSvg(
       if (!overlaps) break;
       calloutY -= boxH + 3;
       if (calloutY - boxH < originY + 2) {
-        calloutY = hy + r + boxH + 6 + attempt * 4;
+        calloutY = hy + r + boxH + 6 + attempt * (boxH * 0.5);
       }
     }
     placedCallouts.push({
@@ -511,26 +626,69 @@ export function renderPieceMachiningSvg(
       y2: calloutY,
     });
 
-    // Deduplicate/space X and Y tick labels to prevent text collisions
-    const showXTick = !placedXTicks.some((px) => Math.abs(px - hx) < 30);
-    if (showXTick) placedXTicks.push(hx);
-
-    const showYTick = !placedYTicks.some((py) => Math.abs(py - hy) < 14);
-    if (showYTick) placedYTicks.push(hy);
+    const boxTopY = calloutY - boxH + 2;
+    const textY = boxTopY + Math.round(boxH * 0.72);
+    const calloutCenterY = boxTopY + boxH / 2;
+    const needsLeader = Math.hypot(calloutX - hx, calloutCenterY - hy) > r + boxH;
 
     svgParts.push(`
       <g>
-        <rect x="${calloutX - boxW / 2}" y="${calloutY - 11}" width="${boxW}" height="${boxH}" rx="3" fill="var(--md-sys-color-surface-container, #ffffff)" stroke="${op.isThrough ? 'var(--md-sys-color-primary, #0b57d0)' : 'var(--md-sys-color-outline, #c4c7c5)'}" stroke-width="${op.isThrough ? '1.2' : '0.8'}" />
-        <text x="${calloutX}" y="${calloutY - 2}" text-anchor="middle" font-size="8" font-weight="bold" fill="${op.isThrough ? 'var(--md-sys-color-primary, #0b57d0)' : 'var(--md-sys-color-on-surface, #1f1f1f)'}">
-          Ø${op.diameterMm}x${op.depthMm}${op.isThrough ? ' 🔄' : ''}
+        ${needsLeader ? `<line x1="${hx}" y1="${hy}" x2="${calloutX}" y2="${calloutCenterY}" stroke="var(--md-sys-color-outline, #747775)" stroke-width="0.9" stroke-dasharray="2 2" />` : ''}
+        <rect x="${calloutX - boxW / 2}" y="${boxTopY}" width="${boxW}" height="${boxH}" rx="3" fill="var(--md-sys-color-surface-container, #ffffff)" stroke="${op.isThrough ? 'var(--md-sys-color-primary, #0b57d0)' : 'var(--md-sys-color-outline, #c4c7c5)'}" stroke-width="${op.isThrough ? '1.2' : '0.8'}" />
+        <text x="${calloutX}" y="${textY}" text-anchor="middle" font-size="${calloutFontSize}" font-weight="bold" fill="${op.isThrough ? 'var(--md-sys-color-primary, #0b57d0)' : 'var(--md-sys-color-on-surface, #1f1f1f)'}">
+          ${calloutText}
         </text>
-        ${showXTick ? `<text x="${hx}" y="${datumY - 2}" text-anchor="middle" font-size="7.5" fill="var(--md-sys-color-primary, #00639b)" font-weight="bold">X:${op.xMm}</text>` : ''}
-        ${showYTick ? `<text x="${originX - 4}" y="${hy + 3}" text-anchor="end" font-size="7.5" fill="var(--md-sys-color-primary, #00639b)" font-weight="bold">Y:${op.yMm}</text>` : ''}
+      </g>
+    `);
+
+    const xKey = Math.round(op.xMm * 10);
+    if (!uniqueXTicks.has(xKey)) {
+      uniqueXTicks.set(xKey, { id: `x-${xKey}`, rawPos: hx, label: `X:${op.xMm}` });
+    }
+    const yKey = Math.round(op.yMm * 10);
+    if (!uniqueYTicks.has(yKey)) {
+      uniqueYTicks.set(yKey, { id: `y-${yKey}`, rawPos: hy, label: `Y:${op.yMm}` });
+    }
+  }
+
+  // Distribute all distinct X and Y cotas along external tracks with leader ticks (never dropped)
+  const minXGap = Math.max(30, Math.round(cotaFontSize * 3.8));
+  const minYGap = Math.max(14, Math.round(cotaFontSize * 1.45));
+  const distributedXTicks = distributeTicks1D(
+    Array.from(uniqueXTicks.values()),
+    originX - 10,
+    originX + drawW + 10,
+    minXGap,
+  );
+  const distributedYTicks = distributeTicks1D(
+    Array.from(uniqueYTicks.values()),
+    originY - 8,
+    datumY + 8,
+    minYGap,
+  );
+
+  const xTickTextY = fitContent ? datumY + 21 : datumY + 13;
+  for (const tick of distributedXTicks) {
+    svgParts.push(`
+      <g class="cota-tick-x">
+        <line x1="${tick.rawPos}" y1="${datumY}" x2="${tick.renderedPos}" y2="${xTickTextY - cotaFontSize + 1}" stroke="var(--md-sys-color-primary, #00639b)" stroke-width="0.9" opacity="0.75" />
+        <text x="${tick.renderedPos}" y="${xTickTextY}" text-anchor="middle" font-size="${cotaFontSize}" fill="var(--md-sys-color-primary, #00639b)" font-weight="bold">${tick.label}</text>
       </g>
     `);
   }
 
-  // Draw edge operations on piece perimeter
+  const yTickTextX = fitContent ? originX - 14 : originX - 6;
+  for (const tick of distributedYTicks) {
+    svgParts.push(`
+      <g class="cota-tick-y">
+        <line x1="${originX}" y1="${tick.rawPos}" x2="${yTickTextX + 3}" y2="${tick.renderedPos}" stroke="var(--md-sys-color-primary, #00639b)" stroke-width="0.9" opacity="0.75" />
+        <text x="${yTickTextX}" y="${tick.renderedPos + Math.round(cotaFontSize * 0.35)}" text-anchor="end" font-size="${cotaFontSize}" fill="var(--md-sys-color-primary, #00639b)" font-weight="bold">${tick.label}</text>
+      </g>
+    `);
+  }
+
+  // Draw edge operations on piece perimeter with collision-free labels
+  const placedEdgeLabels: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
   for (const op of sheet.edgeOperations) {
     const fId = op.faceId.toLowerCase();
     const r = Math.max(2.5, (op.diameterMm / 2) * scale * 1.2);
@@ -553,8 +711,8 @@ export function renderPieceMachiningSvg(
       rectY = hy - r;
       rectW = holeDepthPx;
       rectH = 2 * r;
-      labelX = originX + holeDepthPx + 3;
-      labelY = hy + 2.5;
+      labelX = originX + holeDepthPx + 4;
+      labelY = hy + 3;
       textAnchor = 'start';
     } else if (fId.includes('right')) {
       hx = originX + drawW;
@@ -563,8 +721,8 @@ export function renderPieceMachiningSvg(
       rectY = hy - r;
       rectW = holeDepthPx;
       rectH = 2 * r;
-      labelX = originX + drawW - holeDepthPx - 3;
-      labelY = hy + 2.5;
+      labelX = originX + drawW - holeDepthPx - 4;
+      labelY = hy + 3;
       textAnchor = 'end';
     } else if (fId.includes('top') || fId.includes('rear') || fId.includes('back')) {
       hx = originX + op.xMm * scale;
@@ -574,7 +732,7 @@ export function renderPieceMachiningSvg(
       rectW = 2 * r;
       rectH = holeDepthPx;
       labelX = hx;
-      labelY = originY + holeDepthPx + 8;
+      labelY = originY + holeDepthPx + cotaFontSize + 1;
       textAnchor = 'middle';
     } else {
       // bottom / front
@@ -585,16 +743,33 @@ export function renderPieceMachiningSvg(
       rectW = 2 * r;
       rectH = holeDepthPx;
       labelX = hx;
-      labelY = datumY - holeDepthPx - 4;
+      labelY = datumY - holeDepthPx - 5;
       textAnchor = 'middle';
     }
+
+    const edgeText = `Ø${op.diameterMm}x${op.depthMm} (Canto)`;
+    const estW = Math.round(edgeText.length * edgeLabelFontSize * 0.56);
+    const estH = Math.round(edgeLabelFontSize * 1.25);
+    const getBox = (lx: number, ly: number) => {
+      const x1 = textAnchor === 'start' ? lx : textAnchor === 'end' ? lx - estW : lx - estW / 2;
+      return { x1, y1: ly - estH, x2: x1 + estW, y2: ly + 2 };
+    };
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const cand = getBox(labelX, labelY);
+      const overlaps =
+        placedEdgeLabels.some((b) => !(cand.x2 < b.x1 || cand.x1 > b.x2 || cand.y2 < b.y1 || cand.y1 > b.y2)) ||
+        placedCallouts.some((b) => !(cand.x2 < b.x1 || cand.x1 > b.x2 || cand.y2 < b.y1 || cand.y1 > b.y2));
+      if (!overlaps) break;
+      labelY += fId.includes('top') ? estH + 2 : -(estH + 2);
+    }
+    placedEdgeLabels.push(getBox(labelX, labelY));
 
     svgParts.push(`
       <!-- Edge drill hole: ${op.faceId} -->
       <rect x="${rectX}" y="${rectY}" width="${rectW}" height="${rectH}" rx="1.5" fill="#ba1a1a" fill-opacity="0.2" stroke="#ba1a1a" stroke-width="1.2" stroke-dasharray="2 2" />
       <circle cx="${hx}" cy="${hy}" r="${r}" fill="#ba1a1a" />
-      <text x="${labelX}" y="${labelY}" text-anchor="${textAnchor}" font-size="7.5" font-weight="bold" fill="#ba1a1a">
-        Ø${op.diameterMm}x${op.depthMm} (Canto)
+      <text x="${labelX}" y="${labelY}" text-anchor="${textAnchor}" font-size="${edgeLabelFontSize}" font-weight="bold" fill="#ba1a1a">
+        ${edgeText}
       </text>
     `);
   }

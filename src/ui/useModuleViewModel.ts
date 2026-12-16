@@ -42,12 +42,16 @@ import {
   loadAllProjectsFromDb,
   parseBackupBundleJson,
   importBackupBundleToDb,
+  readRecoverySnapshot,
+  reconcileRecoveryState,
+  type StorageDurabilityInfo,
 } from '../storage';
 import { DEFAULT_UI_CONFIG } from '../config';
 import { useOneHandDevice } from './useOneHandDevice';
 import { useModuleExports } from './viewmodel/useModuleExports';
 import { useCatalogCrud } from './viewmodel/useCatalogCrud';
 import { useWallShelvesState } from './viewmodel/useWallShelvesState';
+import { useAutoSave, type PersistenceStatus } from './viewmodel/useAutoSave';
 import { getSeedMaterials, getSeedEdgeBands, getSeedHardware } from '../catalog';
 import {
   generateBillOfMaterials,
@@ -361,6 +365,13 @@ export interface ModuleViewModelState {
   consolidatedPieces: ConsolidatedPiece[];
   consolidatedBom: BillOfMaterials | null;
   consolidatedCost: ModuleCostSummary | null;
+  // Auto-save & persistence durability
+  persistenceStatus: PersistenceStatus;
+  lastSavedAt: string | null;
+  persistenceError: string | null;
+  storageDurability: StorageDurabilityInfo;
+  retryPersist: () => Promise<boolean>;
+  requestPersistence: () => Promise<StorageDurabilityInfo>;
 }
 
 // Local module resolution helpers moved to src/resolver/moduleResolution.ts (SSOT).
@@ -418,6 +429,9 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
   const [projectConfig, setProjectConfig] = useState<ProjectConfig | null>(null);
   const [explodedRatio, setExplodedRatio] = useState<number>(0);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isHydrated, setIsHydrated] = useState<boolean>(false);
+  const [isRestoringBackup, setIsRestoringBackup] = useState<boolean>(false);
+  const [recoveredFromSnapshot, setRecoveredFromSnapshot] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1431,11 +1445,18 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
         setMaterials(loadedMats);
         setEdgeBands(loadedBands);
         setHardware(loadedHw);
-        setProjectConfig(loadedConfig);
         setUserTemplates(loadedUserTpls);
 
-        if (loadedProjects.length > 0 && loadedProjects[0]) {
-          const restored = loadedProjects[0];
+        const recoverySnapshot = !initialDb ? readRecoverySnapshot() : null;
+        const reconciled = reconcileRecoveryState(loadedProjects, loadedConfig, recoverySnapshot);
+        setProjectConfig(reconciled.configToRestore ?? loadedConfig);
+
+        if (reconciled.projectScopeToRestore) {
+          setProjectScope(reconciled.projectScopeToRestore);
+        }
+
+        if (reconciled.projectToRestore) {
+          const restored = reconciled.projectToRestore;
           applyProjectSnapshot(restored);
           const restoredActive = restored.modules.find((m) => m.id === restored.activeModuleId) ?? restored.modules[0];
           if ((!restoredActive?.selectedMaterialId || !loadedMats.some((m) => m.id === restoredActive.selectedMaterialId)) && loadedMats[0]) {
@@ -1443,6 +1464,10 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
           }
           if ((!restoredActive?.selectedEdgeBandId || !loadedBands.some((b) => b.id === restoredActive.selectedEdgeBandId)) && loadedBands[0]) {
             setSelectedEdgeBandId(loadedBands[0].id);
+          }
+          if (reconciled.recoveredFromSnapshot) {
+            setRecoveredFromSnapshot(true);
+            setStatusMessage('Se recuperaron cambios recientes automáticamente.');
           }
         } else {
           const defProj = createDefaultProject({
@@ -1491,7 +1516,10 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
         if (!isMounted) return;
         setError(err instanceof Error ? err.message : 'No se pudieron cargar los catálogos del taller');
       } finally {
-        if (isMounted) setIsLoading(false);
+        if (isMounted) {
+          setIsLoading(false);
+          setIsHydrated(true);
+        }
       }
     }
 
@@ -2322,6 +2350,48 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
     );
   }, []);
 
+  const currentProjectSnapshot = useMemo<Project | null>(() => {
+    if (!isHydrated && !project) return null;
+    const currentPacked = serializeCurrentModule();
+    const allMods = projectModules.map((m) => (m.id === activeModuleId ? currentPacked : m));
+    return {
+      schemaVersion: 1,
+      id: project?.id ?? 'proj-default',
+      name: project?.name ?? 'Proyecto CadCat',
+      clientName: project?.clientName ?? 'Cliente Estándar',
+      description: project?.description ?? '',
+      modules: allMods,
+      activeModuleId,
+      createdAt: project?.createdAt ?? new Date().toISOString(),
+      updatedAt: project?.updatedAt ?? new Date().toISOString(),
+    };
+  }, [isHydrated, project, serializeCurrentModule, projectModules, activeModuleId]);
+
+  const {
+    persistenceStatus,
+    lastSavedAt,
+    persistenceError,
+    storageDurability,
+    flushNow,
+    requestPersistence,
+    syncBaseline,
+  } = useAutoSave({
+    isHydrated,
+    isSuspended: isRestoringBackup,
+    projectSnapshot: currentProjectSnapshot,
+    projectConfig,
+    projectScope,
+    initialDb,
+    enableRecoveryMirror: !initialDb,
+    recoveredFromSnapshot,
+    onProjectPersisted: (savedProj) => {
+      setProject(savedProj);
+    },
+    onError: (msg) => {
+      setError(msg);
+    },
+  });
+
   const saveProject = useCallback(async () => {
     try {
       setIsSaving(true);
@@ -2340,13 +2410,14 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
       };
       await saveProjectToDb(projToSave, initialDb);
       setProject(projToSave);
+      syncBaseline(projToSave, projectConfig, projectScope);
       setStatusMessage(`Proyecto "${projToSave.name}" (${allMods.length} módulos) guardado.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al guardar el proyecto');
     } finally {
       setIsSaving(false);
     }
-  }, [serializeCurrentModule, projectModules, activeModuleId, project, initialDb]);
+  }, [serializeCurrentModule, projectModules, activeModuleId, project, initialDb, syncBaseline, projectConfig, projectScope]);
 
   // Consolidate pieces and BOM across all modules for full-project optimization
   const modulesToConsolidate: ModuleToConsolidate[] = useMemo(() => {
@@ -2735,13 +2806,14 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
     try {
       setIsSaving(true);
       await saveProjectConfigToDb(projectConfig, initialDb);
+      syncBaseline(currentProjectSnapshot, projectConfig, projectScope);
       setStatusMessage(`Configuración del proyecto "${projectConfig.projectName}" guardada.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al guardar la configuración');
     } finally {
       setIsSaving(false);
     }
-  }, [projectConfig, initialDb]);
+  }, [projectConfig, initialDb, syncBaseline, currentProjectSnapshot, projectScope]);
 
   // Import configuration JSON file
   const importProjectConfigFile = useCallback(async (file: File) => {
@@ -2750,17 +2822,19 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
       const parsed = importProjectConfigJson(text);
       setProjectConfig(parsed);
       await saveProjectConfigToDb(parsed, initialDb);
+      syncBaseline(currentProjectSnapshot, parsed, projectScope);
       setStatusMessage(`Configuración importada exitosamente desde ${file.name}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al importar archivo de configuración');
     }
-  }, [initialDb]);
+  }, [initialDb, syncBaseline, currentProjectSnapshot, projectScope]);
 
   // Import complete portable backup bundle (.cadcat.json) and sync state
   const importFullBackupFile = useCallback(
     async (file: File) => {
       try {
         setIsSaving(true);
+        setIsRestoringBackup(true);
         const text = await file.text();
         const bundle = parseBackupBundleJson(text);
         await importBackupBundleToDb(bundle, initialDb);
@@ -2783,6 +2857,9 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
 
         if (loadedProjects.length > 0 && loadedProjects[0]) {
           applyProjectSnapshot(loadedProjects[0]);
+          syncBaseline(loadedProjects[0], loadedConfig, projectScope);
+        } else {
+          syncBaseline(null, loadedConfig, projectScope);
         }
 
         setStatusMessage(
@@ -2791,10 +2868,11 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Error al importar respaldo .cadcat.json');
       } finally {
+        setIsRestoringBackup(false);
         setIsSaving(false);
       }
     },
-    [initialDb, applyProjectSnapshot],
+    [initialDb, applyProjectSnapshot, syncBaseline, projectScope],
   );
 
   // Reset configuration to base file defaults
@@ -2805,11 +2883,12 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
       const resetConfig: ProjectConfig = { ...defConfig, projectId: currentId };
       setProjectConfig(resetConfig);
       await saveProjectConfigToDb(resetConfig, initialDb);
+      syncBaseline(currentProjectSnapshot, resetConfig, projectScope);
       setStatusMessage('Configuración restaurada a los valores predeterminados del archivo.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al restablecer configuración');
     }
-  }, [projectConfig, initialDb]);
+  }, [projectConfig, initialDb, syncBaseline, currentProjectSnapshot, projectScope]);
 
   return {
     width,
@@ -3041,6 +3120,12 @@ export function useModuleViewModel(initialDb?: IDBDatabase): ModuleViewModelStat
     consolidatedPieces,
     consolidatedBom,
     consolidatedCost,
+    persistenceStatus,
+    lastSavedAt,
+    persistenceError,
+    storageDurability,
+    retryPersist: flushNow,
+    requestPersistence,
   };
 }
 

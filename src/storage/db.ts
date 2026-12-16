@@ -59,6 +59,42 @@ export async function openDatabase(
 }
 
 /**
+ * Formats IndexedDB / storage errors into actionable Spanish messages.
+ */
+export function formatStorageError(err: unknown): string {
+  if (err instanceof Error) {
+    if (err.name === 'QuotaExceededError') {
+      return 'Espacio de almacenamiento del dispositivo lleno. Exportá un respaldo .cadcat.json y liberá espacio en el navegador.';
+    }
+    if (err.name === 'InvalidStateError') {
+      return 'La base de datos local se cerró inesperadamente. Reintentá guardar o recargá la aplicación.';
+    }
+    if (err.name === 'AbortError') {
+      return 'La operación de guardado fue cancelada por el navegador. Reintentá guardar.';
+    }
+    return err.message;
+  }
+  return 'Error desconocido al acceder al almacenamiento local.';
+}
+
+const dbWriteQueues = new Map<string, Promise<void>>();
+
+/**
+ * Serializes write operations targeting the same database name to prevent concurrent transaction races.
+ */
+function enqueueDbWrite(dbName: string, task: () => Promise<void>): Promise<void> {
+  const previous = dbWriteQueues.get(dbName) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(task);
+  const tracked = next.catch(() => undefined);
+  dbWriteQueues.set(dbName, tracked);
+  return next.finally(() => {
+    if (dbWriteQueues.get(dbName) === tracked) {
+      dbWriteQueues.delete(dbName);
+    }
+  });
+}
+
+/**
  * Helper to acquire a database connection.
  */
 async function acquireDb(database?: IDBDatabase): Promise<{ db: IDBDatabase; autoClose: boolean }> {
@@ -82,22 +118,25 @@ export async function saveItem<T extends StoredEntity>(
     throw new Error('Item must have a non-empty id and a numeric schemaVersion');
   }
 
-  const { db, autoClose } = await acquireDb(database);
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const transaction = db.transaction(storeName, 'readwrite');
-      const store = transaction.objectStore(storeName);
-      const request = store.put(item);
-      request.onerror = () => reject(request.error ?? new Error('Failed to save item'));
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error ?? new Error('Failed to commit save transaction'));
-      transaction.onabort = () => reject(transaction.error ?? new Error('Save transaction aborted'));
-    });
-  } finally {
-    if (autoClose) {
-      db.close();
+  const targetDbName = database?.name || DB_NAME;
+  return enqueueDbWrite(targetDbName, async () => {
+    const { db, autoClose } = await acquireDb(database);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const transaction = db.transaction(storeName, 'readwrite');
+        const store = transaction.objectStore(storeName);
+        const request = store.put(item);
+        request.onerror = () => reject(request.error ?? new Error('Failed to save item'));
+        transaction.oncomplete = () => resolve();
+        transaction.onerror = () => reject(transaction.error ?? new Error('Failed to commit save transaction'));
+        transaction.onabort = () => reject(transaction.error ?? new Error('Save transaction aborted'));
+      });
+    } finally {
+      if (autoClose) {
+        db.close();
+      }
     }
-  }
+  });
 }
 
 /**
@@ -136,22 +175,25 @@ export async function deleteItem(
   id: string,
   database?: IDBDatabase,
 ): Promise<void> {
-  const { db, autoClose } = await acquireDb(database);
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const transaction = db.transaction(storeName, 'readwrite');
-      const store = transaction.objectStore(storeName);
-      const request = store.delete(id);
-      request.onerror = () => reject(request.error ?? new Error('Failed to delete item'));
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error ?? new Error('Failed to commit delete transaction'));
-      transaction.onabort = () => reject(transaction.error ?? new Error('Delete transaction aborted'));
-    });
-  } finally {
-    if (autoClose) {
-      db.close();
+  const targetDbName = database?.name || DB_NAME;
+  return enqueueDbWrite(targetDbName, async () => {
+    const { db, autoClose } = await acquireDb(database);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const transaction = db.transaction(storeName, 'readwrite');
+        const store = transaction.objectStore(storeName);
+        const request = store.delete(id);
+        request.onerror = () => reject(request.error ?? new Error('Failed to delete item'));
+        transaction.oncomplete = () => resolve();
+        transaction.onerror = () => reject(transaction.error ?? new Error('Failed to commit delete transaction'));
+        transaction.onabort = () => reject(transaction.error ?? new Error('Delete transaction aborted'));
+      });
+    } finally {
+      if (autoClose) {
+        db.close();
+      }
     }
-  }
+  });
 }
 
 /**
@@ -187,22 +229,25 @@ export async function clearStore(
   storeName: string,
   database?: IDBDatabase,
 ): Promise<void> {
-  const { db, autoClose } = await acquireDb(database);
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const transaction = db.transaction(storeName, 'readwrite');
-      const store = transaction.objectStore(storeName);
-      const request = store.clear();
-      request.onerror = () => reject(request.error ?? new Error('Failed to clear store'));
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error ?? new Error('Failed to commit clear transaction'));
-      transaction.onabort = () => reject(transaction.error ?? new Error('Clear transaction aborted'));
-    });
-  } finally {
-    if (autoClose) {
-      db.close();
+  const targetDbName = database?.name || DB_NAME;
+  return enqueueDbWrite(targetDbName, async () => {
+    const { db, autoClose } = await acquireDb(database);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const transaction = db.transaction(storeName, 'readwrite');
+        const store = transaction.objectStore(storeName);
+        const request = store.clear();
+        request.onerror = () => reject(request.error ?? new Error('Failed to clear store'));
+        transaction.oncomplete = () => resolve();
+        transaction.onerror = () => reject(transaction.error ?? new Error('Failed to commit clear transaction'));
+        transaction.onabort = () => reject(transaction.error ?? new Error('Clear transaction aborted'));
+      });
+    } finally {
+      if (autoClose) {
+        db.close();
+      }
     }
-  }
+  });
 }
 
 /**

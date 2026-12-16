@@ -408,23 +408,45 @@ export function projectDimensionLabels(
     });
   }
 
-  // 6. Anti-collision / overlap resolution between labels
-  for (let i = 0; i < results.length; i++) {
-    const a = results[i];
-    if (!a || !a.visible) continue;
-    for (let j = i + 1; j < results.length; j++) {
-      const b = results[j];
-      if (!b || !b.visible) continue;
-      const dist = Math.hypot(a.screenX - b.screenX, a.screenY - b.screenY);
-      // If two labels collide within 36px, slightly offset the one with lower span
-      if (dist < 36) {
-        if (a.screenSpanPx >= b.screenSpanPx) {
-          b.screenY += 20;
-        } else {
-          a.screenY += 20;
+  const safePadX = DEFAULT_UI_CONFIG.dimensionLabelSafePaddingXPx ?? 44;
+  const safePadY = DEFAULT_UI_CONFIG.dimensionLabelSafePaddingYPx ?? 20;
+  const minBoxW = DEFAULT_UI_CONFIG.dimensionLabelMinBoxWidthPx ?? 84;
+  const minBoxH = DEFAULT_UI_CONFIG.dimensionLabelMinBoxHeightPx ?? 26;
+
+  // 6. Clamp visible labels within safe viewport bounds so edges never clip on narrow mobile screens
+  for (const item of results) {
+    if (!item.visible) continue;
+    if (viewportWidth > 2 * safePadX) {
+      item.screenX = Math.max(safePadX, Math.min(viewportWidth - safePadX, item.screenX));
+    }
+    if (viewportHeight > 2 * safePadY) {
+      item.screenY = Math.max(safePadY, Math.min(viewportHeight - safePadY, item.screenY));
+    }
+  }
+
+  // 7. AABB anti-collision / overlap resolution between labels
+  for (let pass = 0; pass < 3; pass++) {
+    let adjusted = false;
+    for (let i = 0; i < results.length; i++) {
+      const a = results[i];
+      if (!a || !a.visible) continue;
+      for (let j = i + 1; j < results.length; j++) {
+        const b = results[j];
+        if (!b || !b.visible) continue;
+        const dx = Math.abs(a.screenX - b.screenX);
+        const dy = Math.abs(a.screenY - b.screenY);
+        if (dx < minBoxW && dy < minBoxH) {
+          const target = a.screenSpanPx >= b.screenSpanPx ? b : a;
+          const shiftUp = target.screenY + minBoxH > viewportHeight - safePadY;
+          target.screenY = shiftUp ? target.screenY - minBoxH : target.screenY + minBoxH;
+          if (viewportHeight > 2 * safePadY) {
+            target.screenY = Math.max(safePadY, Math.min(viewportHeight - safePadY, target.screenY));
+          }
+          adjusted = true;
         }
       }
     }
+    if (!adjusted) break;
   }
 
   return results;

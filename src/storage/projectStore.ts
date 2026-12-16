@@ -54,7 +54,12 @@ export async function loadAllProjectsFromDb(database?: IDBDatabase): Promise<Pro
               return null;
             }
           })
-          .filter((p): p is Project => p !== null);
+          .filter((p): p is Project => p !== null)
+          .sort((a, b) => {
+            const ta = Date.parse(a.updatedAt);
+            const tb = Date.parse(b.updatedAt);
+            return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
+          });
         resolve(valid);
       };
       request.onerror = () => reject(request.error ?? new Error('Failed to load projects'));

@@ -5559,3 +5559,99 @@ legend.builder-section-title {
     display: none;
   }
 }
+
+/* Mobile Workshop Plan & Cotas Polish (< 768px) */
+@media (max-width: 767px) {
+  .machining-info-bar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem 0.75rem;
+    padding: 0.7rem 0.85rem;
+    font-size: 0.82rem;
+  }
+
+  .machining-info-bar .info-group {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.1rem;
+    min-width: 0;
+  }
+
+  .machining-info-bar .info-group strong,
+  .machining-info-bar .info-group span {
+    word-break: break-word;
+  }
+
+  .machining-svg-wrapper {
+    min-height: 240px;
+    max-height: 520px;
+    padding: 0.35rem;
+  }
+
+  .machining-svg-wrapper svg {
+    width: 100%;
+    height: auto;
+    max-height: 490px;
+  }
+
+  .machining-legend {
+    gap: 0.55rem 0.9rem;
+    padding: 0.65rem 0.75rem;
+    font-size: 0.76rem;
+    justify-content: flex-start;
+  }
+
+  .cad-floating-toolbar {
+    padding: 6px 8px !important;
+    gap: 6px !important;
+  }
+}
+
+@media (max-width: 599px) {
+  .viewer-dimension-label {
+    font-size: 0.72rem;
+    padding: 2px 5px;
+  }
+}
+
+/* Auto-save & Persistence Status Pill */
+.persistence-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.15rem 0.45rem;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  border: 1px solid var(--md-sys-color-outline-variant, var(--border));
+  background-color: var(--md-sys-color-surface-container-low, var(--surface-2));
+  color: var(--md-sys-color-on-surface-variant, var(--text-muted));
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.persistence-status-pill--saved {
+  border-color: color-mix(in srgb, var(--primary) 35%, transparent);
+  color: var(--primary);
+  background-color: color-mix(in srgb, var(--primary) 10%, transparent);
+}
+
+.persistence-status-pill--saving,
+.persistence-status-pill--pending {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--text);
+  background-color: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.persistence-status-pill--error {
+  border-color: var(--danger);
+  color: var(--danger);
+  background-color: color-mix(in srgb, var(--danger) 12%, transparent);
+  cursor: pointer;
+}
+
+@media (max-width: 479px) {
+  .m3-top-app-bar__actions .persistence-status-pill {
+    display: none;
+  }
+}

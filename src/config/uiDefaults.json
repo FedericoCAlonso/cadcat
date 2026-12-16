@@ -60,6 +60,14 @@
   "assemblyGuideModalMaxZoom": 5.0,
   "assemblyGuideModalMinZoom": 0.5,
   "panelDetailMinFontSizePx": 11,
+  "machiningSheetMinFontSizePx": 11,
+  "machiningSheetTargetCardWidthPx": 350,
+  "dimensionLabelSafePaddingXPx": 44,
+  "dimensionLabelSafePaddingYPx": 20,
+  "dimensionLabelMinBoxWidthPx": 84,
+  "dimensionLabelMinBoxHeightPx": 26,
+  "autoSaveDebounceMs": 800,
+  "recoverySnapshotStorageKey": "cadcat_recovery_snapshot_v1",
   "inspectorWidthPx": 320,
   "dimensions": {
     "width": {

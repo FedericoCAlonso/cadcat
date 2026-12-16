@@ -519,8 +519,8 @@ export function renderPanelDetailSvg(
   const marginR = 112;
   // Top: Clearance above panel top
   const marginT = 24;
-  // Bottom: Width dimension line (+26), text (+38), and Datum mark note (+18)
-  const marginB = 46;
+  // Bottom: Datum mark note (+18), Width dimension line (+36), and Ancho text (+52)
+  const marginB = 62;
 
   const contentW = Math.ceil(marginL + actualW + marginR);
   const contentH = Math.ceil(marginT + actualH + marginB);
@@ -645,15 +645,15 @@ export function renderPanelDetailSvg(
       {/* Width dimension (Bottom) */}
       <line
         x1={originX}
-        y1={originY + 26}
+        y1={originY + 36}
         x2={originX + actualW}
-        y2={originY + 26}
+        y2={originY + 36}
         stroke="var(--text-muted, #5c655f)"
         strokeWidth="1"
         markerStart="url(#arrow-dim-panel)"
         markerEnd="url(#arrow-dim-panel)"
       />
-      <text x={originX + actualW / 2} y={originY + 38} textAnchor="middle" fontSize={baseFontSize} fontWeight="bold" fill="var(--text, #1f2622)">
+      <text x={originX + actualW / 2} y={originY + 52} textAnchor="middle" fontSize={baseFontSize} fontWeight="bold" fill="var(--text, #1f2622)">
         Ancho: {pW} mm
       </text>
 
@@ -758,10 +758,14 @@ export function renderAssemblySvg(
 ): ReactElement {
   const width = 720;
   const height = 460;
-  const marginL = 75;
-  const marginR = 175;
-  const marginT = 40;
-  const marginB = 55;
+  const marginL = 44;
+  const marginR = 72;
+  const marginT = 36;
+  const marginB = 58;
+
+  const minFontPx = DEFAULT_UI_CONFIG.panelDetailMinFontSizePx ?? 11;
+  const dimFontSize = Math.max(minFontPx, Math.round(minFontPx * (width / 520)));
+  const labelFontSize = Math.max(10, Math.round(dimFontSize * 0.86));
 
   const drawW = width - marginL - marginR;
   const drawH = height - marginT - marginB;
@@ -976,7 +980,7 @@ export function renderAssemblySvg(
                           x={sx + sw / 2}
                           y={sy - sh / 2 + 3}
                           textAnchor="middle"
-                          fontSize="9"
+                          fontSize={labelFontSize}
                           fontWeight="bold"
                           fill="var(--success, #3f7d4e)"
                         >
@@ -1031,7 +1035,7 @@ export function renderAssemblySvg(
                         x={(leftColX + rightColX) / 2}
                         y={midY - 4}
                         textAnchor="middle"
-                        fontSize="9"
+                        fontSize={labelFontSize}
                         fontWeight="bold"
                         fill="var(--success, #3f7d4e)"
                       >
@@ -1059,9 +1063,9 @@ export function renderAssemblySvg(
       />
       <text
         x={originX + actualDrawW / 2}
-        y={originY + actualDrawH + 32}
+        y={originY + actualDrawH + 36}
         textAnchor="middle"
-        fontSize="10"
+        fontSize={dimFontSize}
         fontWeight="bold"
         fill="var(--text, #1f2622)"
       >
@@ -1079,13 +1083,13 @@ export function renderAssemblySvg(
         markerEnd="url(#arrow-dim)"
       />
       <text
-        x={originX + actualDrawW + 36}
+        x={originX + actualDrawW + 40}
         y={originY + actualDrawH / 2}
         textAnchor="middle"
-        fontSize="10"
+        fontSize={dimFontSize}
         fontWeight="bold"
         fill="var(--text, #1f2622)"
-        transform={`rotate(-90 ${originX + actualDrawW + 36} ${originY + actualDrawH / 2})`}
+        transform={`rotate(-90 ${originX + actualDrawW + 40} ${originY + actualDrawH / 2})`}
       >
         Alto Total: {modH} mm
       </text>

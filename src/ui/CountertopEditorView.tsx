@@ -1,4 +1,4 @@
-import { useMemo, type ReactElement } from 'react';
+import { useMemo, useState, type ReactElement } from 'react';
 import type {
   CountertopDefinition,
   CountertopEdgeFinish,
@@ -8,6 +8,7 @@ import type {
 import type { CountertopCalculationResult } from '../resolver';
 import { generateMarmoleriaSheetSvg } from '../resolver';
 import { M3ToggleRow } from './M3ToggleRow';
+import { AssemblyDiagramModal } from './AssemblyDiagramModal';
 
 export interface CountertopEditorViewProps {
   countertopEnabled: boolean;
@@ -60,6 +61,7 @@ export function CountertopEditorView({
   onBacksplashHeightChange,
   onExportPdf,
 }: CountertopEditorViewProps): ReactElement {
+  const [isDiagramModalOpen, setIsDiagramModalOpen] = useState(false);
   const selectedEquipment = equipmentCatalog.find((e) => e.id === selectedEquipmentId);
   const isSink =
     selectedEquipment?.kind === 'sink-undermount' || selectedEquipment?.kind === 'sink-topmount';
@@ -324,16 +326,38 @@ export function CountertopEditorView({
           {/* Technical Workshop Drawing */}
           {countertopCalculation && (
             <section className="m3-card" style={{ marginTop: '16px' }}>
-              <div style={{ padding: '16px 16px 8px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <h3 style={{ fontSize: '1.1rem', fontWeight: 700, margin: 0, color: 'var(--md-sys-color-on-surface)' }}>
-                  📐 Plano Técnico de Marmolería y Replanteo
-                </h3>
-                <span style={{ fontSize: '0.85rem', color: 'var(--md-sys-color-outline)' }}>
-                  Vista superior milimétrica acotada
-                </span>
+              <div style={{ padding: '16px 16px 8px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                <div>
+                  <h3 style={{ fontSize: '1.1rem', fontWeight: 700, margin: 0, color: 'var(--md-sys-color-on-surface)' }}>
+                    📐 Plano Técnico de Marmolería y Replanteo
+                  </h3>
+                  <span style={{ fontSize: '0.85rem', color: 'var(--md-sys-color-outline)' }}>
+                    Vista superior milimétrica acotada
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="m3-btn m3-btn--small m3-btn--tonal"
+                  onClick={() => setIsDiagramModalOpen(true)}
+                  aria-label="Ampliar plano técnico de marmolería"
+                  style={{ minHeight: '44px', padding: '0 14px', fontWeight: 600 }}
+                >
+                  🔍 Ampliar Plano
+                </button>
               </div>
 
               <div
+                className="assembly-diagram-wrapper"
+                role="button"
+                tabIndex={0}
+                onClick={() => setIsDiagramModalOpen(true)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setIsDiagramModalOpen(true);
+                  }
+                }}
+                title="Toca para ampliar en pantalla completa"
                 style={{
                   padding: '12px',
                   background: 'var(--md-sys-color-surface-container-lowest)',
@@ -342,6 +366,9 @@ export function CountertopEditorView({
                   border: '1px solid var(--md-sys-color-outline-variant)',
                 }}
               >
+                <div className="assembly-diagram-tap-hint">
+                  <span>🔍 Tocar para ampliar</span>
+                </div>
                 <div
                   dangerouslySetInnerHTML={{
                     __html: marmoleriaSvg,
@@ -351,6 +378,18 @@ export function CountertopEditorView({
             </section>
           )}
         </>
+      )}
+
+      {isDiagramModalOpen && countertopCalculation && (
+        <AssemblyDiagramModal
+          title={`📐 Plano Técnico de Marmolería (${countertopCalculation.widthMm} × ${countertopCalculation.depthMm} mm)`}
+          onClose={() => setIsDiagramModalOpen(false)}
+        >
+          <div
+            style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+            dangerouslySetInnerHTML={{ __html: marmoleriaSvg }}
+          />
+        </AssemblyDiagramModal>
       )}
     </div>
   );

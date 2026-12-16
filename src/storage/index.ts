@@ -11,6 +11,7 @@ export {
   listItems,
   clearStore,
   deleteDatabase,
+  formatStorageError,
 } from './db';
 
 export {
@@ -72,6 +73,20 @@ export {
   parseBackupBundleJson,
   importBackupBundleToDb,
 } from './backupStore';
+
+export {
+  type RecoverySnapshot,
+  type StorageDurabilityInfo,
+  type ReconciledRecoveryState,
+  recoverySnapshotSchema,
+  getRecoveryStorageKey,
+  writeRecoverySnapshot,
+  readRecoverySnapshot,
+  clearRecoverySnapshot,
+  reconcileRecoveryState,
+  getStorageDurabilityInfo,
+  requestPersistentStorage,
+} from './persistenceManager';
 
 
 

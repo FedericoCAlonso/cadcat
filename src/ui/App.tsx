@@ -196,6 +196,35 @@ export function App(): ReactElement {
             </nav>
 
             <div className="m3-top-app-bar__actions">
+              {vm.persistenceStatus !== 'idle' && (
+                vm.persistenceStatus === 'error' ? (
+                  <button
+                    type="button"
+                    className="persistence-status-pill persistence-status-pill--error"
+                    onClick={() => void vm.retryPersist()}
+                    title={vm.persistenceError || 'Error al guardar en base local. Toca para reintentar.'}
+                    aria-live="polite"
+                  >
+                    ⚠️ Reintentar guardado
+                  </button>
+                ) : (
+                  <span
+                    className={`persistence-status-pill persistence-status-pill--${vm.persistenceStatus}`}
+                    aria-live="polite"
+                    title={
+                      vm.lastSavedAt
+                        ? `Último guardado automático: ${new Date(vm.lastSavedAt).toLocaleTimeString()}`
+                        : 'Auto-guardado local activo'
+                    }
+                  >
+                    {vm.persistenceStatus === 'saving'
+                      ? '⏳ Guardando…'
+                      : vm.persistenceStatus === 'pending'
+                        ? '● Cambios…'
+                        : '✓ Guardado'}
+                  </span>
+                )
+              )}
               <ThemeToggle
                 themeMode={themeMode}
                 effectiveTheme={effectiveTheme}
@@ -632,6 +661,12 @@ export function App(): ReactElement {
                     onDeleteHardware={vm.deleteHardware}
                     onResetCatalogs={vm.resetCatalogs}
                     onForcePurgeCacheAndReload={forcePurgeCacheAndReload}
+                    persistenceStatus={vm.persistenceStatus}
+                    lastSavedAt={vm.lastSavedAt}
+                    persistenceError={vm.persistenceError}
+                    storageDurability={vm.storageDurability}
+                    onRetryPersist={() => void vm.retryPersist()}
+                    onRequestPersistence={() => void vm.requestPersistence()}
                   />
                 )}
 

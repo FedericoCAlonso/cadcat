@@ -294,5 +294,61 @@ describe('Machining Sheet Resolver (machiningSheet)', () => {
     // 1 page per piece
     expect(doc.getNumberOfPages()).toBe(sheets.length);
   });
+
+  it('renders fitContent SVG with dynamic viewBox, scaled fonts >= 10, brass edge banding, and non-dropped close cotas', () => {
+    const closeOps: DrillOperation[] = [
+      {
+        schemaVersion: 1,
+        id: 'op-close-1',
+        pieceId: 'test-side-left',
+        faceId: 'inner',
+        faceType: 'face-A',
+        diameterMm: 5.0,
+        depthMm: 12.0,
+        isThrough: false,
+        positionMm: { x: 37, y: 120 },
+        origin: 'derived',
+        sourceJointKind: 'shelf-pin',
+        description: 'System 32 hole 1',
+      },
+      {
+        schemaVersion: 1,
+        id: 'op-close-2',
+        pieceId: 'test-side-left',
+        faceId: 'inner',
+        faceType: 'face-A',
+        diameterMm: 7.0,
+        depthMm: 18.0,
+        isThrough: true,
+        positionMm: { x: 50, y: 120 },
+        origin: 'derived',
+        sourceJointKind: 'confirmat',
+        description: 'Confirmat close hole',
+      },
+    ];
+
+    const sheet = buildPieceMachiningSheet(samplePiece, closeOps);
+    const svg = renderPieceMachiningSvg(sheet, 'face-A', { fitContent: true });
+
+    expect(svg).not.toContain('viewBox="0 0 640 420"');
+    expect(svg).toContain('var(--accent, #b08a3e)');
+    expect(svg).toContain('X:37');
+    expect(svg).toContain('X:50');
+    expect(svg).toContain('Y:120');
+
+    // Verify distributed X ticks have distinct X positions
+    const x37Match = svg.match(/<text x="([0-9.]+)"[^>]*>X:37<\/text>/);
+    const x50Match = svg.match(/<text x="([0-9.]+)"[^>]*>X:50<\/text>/);
+    expect(x37Match).not.toBeNull();
+    expect(x50Match).not.toBeNull();
+    expect(Math.abs(Number(x50Match![1]) - Number(x37Match![1]))).toBeGreaterThanOrEqual(28);
+
+    // Verify font-size values in fitContent mode are >= 9.5
+    const fontSizes = Array.from(svg.matchAll(/font-size="([0-9.]+)"/g)).map((m) => Number(m[1]));
+    expect(fontSizes.length).toBeGreaterThan(0);
+    for (const fs of fontSizes) {
+      expect(fs).toBeGreaterThanOrEqual(9.5);
+    }
+  });
 });
 

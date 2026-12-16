@@ -246,4 +246,80 @@ describe('Stage 5 Step A: dimensionLabels Overlay & Transform Integrity', () => 
       expect(isPointOccludedByBox(cameraEye, backDepthPoint, box)).toBe(true);
     });
   });
+
+  describe('Mobile Viewport Clamping & AABB Anti-Collision', () => {
+    it('clamps visible dimension labels within safe padding on a 360x520 mobile viewport', () => {
+      const camera = new THREE.PerspectiveCamera(45, 360 / 520, 10, 10000);
+      camera.position.set(850, 700, -900);
+      camera.lookAt(sampleBounds.center.x, sampleBounds.center.y, sampleBounds.center.z);
+      camera.updateMatrixWorld(true);
+
+      const pieceGroup = new THREE.Group();
+      pieceGroup.updateMatrixWorld(true);
+
+      const anchors = buildDimensionAnchors(sampleBounds);
+      const projected = projectDimensionLabels(
+        anchors,
+        camera,
+        pieceGroup.matrixWorld,
+        360,
+        520,
+        { minScreenSpanPx: 10 },
+      );
+
+      for (const item of projected.filter((p) => p.visible)) {
+        expect(item.screenX).toBeGreaterThanOrEqual(44);
+        expect(item.screenX).toBeLessThanOrEqual(360 - 44);
+        expect(item.screenY).toBeGreaterThanOrEqual(20);
+        expect(item.screenY).toBeLessThanOrEqual(520 - 20);
+      }
+    });
+
+    it('separates labels separated by 45px horizontally and 4px vertically using AABB collision boxes', () => {
+      const camera = new THREE.PerspectiveCamera(45, 360 / 520, 10, 10000);
+      camera.position.set(300, 400, -1200);
+      camera.lookAt(300, 400, 0);
+      camera.updateMatrixWorld(true);
+
+      const pieceGroup = new THREE.Group();
+      pieceGroup.updateMatrixWorld(true);
+
+      const anchors = [
+        {
+          id: 'width' as const,
+          axis: 'x' as const,
+          valueMm: 600,
+          formattedText: 'An 600 mm',
+          localStart: { x: 0, y: 400, z: 0 },
+          localEnd: { x: 600, y: 400, z: 0 },
+          localMid: { x: 300, y: 400, z: 0 },
+        },
+        {
+          id: 'height' as const,
+          axis: 'y' as const,
+          valueMm: 800,
+          formattedText: 'Al 800 mm',
+          localStart: { x: 380, y: 0, z: 0 },
+          localEnd: { x: 380, y: 800, z: 0 },
+          localMid: { x: 380, y: 404, z: 0 },
+        },
+      ];
+
+      const projected = projectDimensionLabels(
+        anchors,
+        camera,
+        pieceGroup.matrixWorld,
+        360,
+        520,
+        { minScreenSpanPx: 10 },
+      );
+
+      const [a, b] = projected;
+      expect(a?.visible).toBe(true);
+      expect(b?.visible).toBe(true);
+      const dx = Math.abs(a!.screenX - b!.screenX);
+      const dy = Math.abs(a!.screenY - b!.screenY);
+      expect(dx < 84 && dy < 26).toBe(false);
+    });
+  });
 });
