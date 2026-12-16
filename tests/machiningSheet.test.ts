@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   buildPieceMachiningSheet,
   buildModuleMachiningSheets,
+  computeResponsiveCanvasLayout,
   renderPieceMachiningSvg,
   exportMachiningSheetPdf,
   buildBaseCabinet,
@@ -349,6 +350,21 @@ describe('Machining Sheet Resolver (machiningSheet)', () => {
     for (const fs of fontSizes) {
       expect(fs).toBeGreaterThanOrEqual(9.5);
     }
+
+    // Verify interactive hit targets on drill operations
+    expect(svg).toContain('data-op-id="op-close-1"');
+    expect(svg).toContain('data-op-kind="drill"');
+  });
+
+  it('computeResponsiveCanvasLayout adapts viewBox aspect ratio to portrait, landscape, and 90-degree rotation', () => {
+    const portrait = computeResponsiveCanvasLayout(560, 800, { compact: true });
+    expect(portrait.viewBoxHeight).toBeGreaterThan(portrait.viewBoxWidth);
+
+    const landscape = computeResponsiveCanvasLayout(600, 80, { compact: true });
+    expect(landscape.viewBoxWidth).toBeGreaterThan(landscape.viewBoxHeight);
+
+    const rotatedPortrait = computeResponsiveCanvasLayout(560, 800, { rotationDeg: 90, compact: true });
+    expect(rotatedPortrait.viewBoxWidth).toBeGreaterThan(rotatedPortrait.viewBoxHeight);
   });
 });
 

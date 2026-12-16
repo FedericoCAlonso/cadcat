@@ -206,9 +206,11 @@ export {
   type SheetOperationItem,
   type PieceBandedEdges,
   type PieceMachiningSheet,
+  type ResponsiveCanvasLayout,
   buildPieceMachiningSheet,
   buildModuleMachiningSheets,
   getFaceSemanticLabel,
+  computeResponsiveCanvasLayout,
   renderPieceMachiningSvg,
   exportMachiningSheetPdf,
 } from './machiningSheet';

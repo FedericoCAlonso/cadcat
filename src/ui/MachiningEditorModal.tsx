@@ -12,13 +12,27 @@ import {
   type ResolvedPieceWithCutSize,
   type SpatialPieceBox,
   getFaceSemanticLabel,
+  computeResponsiveCanvasLayout,
 } from '../resolver';
+import { DEFAULT_UI_CONFIG } from '../config';
 import { M3ToggleRow } from './M3ToggleRow';
 import { NumericInput } from './NumericInput';
 import { useMachiningEditorViewModel } from './useMachiningEditorViewModel';
 import { usePanZoom } from './usePanZoom';
 import { useFocusTrapModal } from './hooks/useFocusTrapModal';
+import { useOneHandDevice } from './useOneHandDevice';
 import { translateRoleKey } from '../locales';
+
+export interface SelectedCanvasOperation {
+  id: string;
+  title: string;
+  datumX: number;
+  datumY: number;
+  sizeText: string;
+  depthText: string;
+  faceLabel: string;
+  isCustom: boolean;
+}
 
 export interface MachiningEditorModalProps {
   piece: ResolvedPieceWithCutSize | null;
@@ -42,14 +56,55 @@ export function MachiningEditorModal(props: MachiningEditorModalProps): ReactEle
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [isMaximized, setIsMaximized] = useState(false);
   const [mobileTab, setMobileTab] = useState<'canvas' | 'controls' | 'list' | 'table'>('canvas');
+  const isMobileLayout = useOneHandDevice();
+  const [mobileCanvasMode, setMobileCanvasMode] = useState<'navigate' | 'place'>('navigate');
+  const [activeMobileSheet, setActiveMobileSheet] = useState<'none' | 'view' | 'cotas' | 'machine' | 'params'>('none');
+  const [selectedOp, setSelectedOp] = useState<SelectedCanvasOperation | null>(null);
+
+  const mobileGestureRef = useRef<{
+    pointerId: number | null;
+    startX: number;
+    startY: number;
+    moved: boolean;
+    lastTapAt: number;
+    wasMultiTouch: boolean;
+  }>({
+    pointerId: null,
+    startX: 0,
+    startY: 0,
+    moved: false,
+    lastTapAt: 0,
+    wasMultiTouch: false,
+  });
 
   const vm = useMachiningEditorViewModel(props);
+
+  const hasTurnBanner = vm.faceType === 'face-B' && Boolean(vm.previewSheet?.requiresTurn);
+  const mobileLayout = isMobileLayout
+    ? computeResponsiveCanvasLayout(vm.pieceWidth, vm.pieceHeight, {
+        rotationDeg: vm.rotationDeg,
+        hasTurnBanner,
+        compact: true,
+      })
+    : null;
+
+  const targetWidth = mobileLayout ? mobileLayout.viewBoxWidth : DEFAULT_CANVAS_WIDTH;
+  const targetHeight = mobileLayout ? mobileLayout.viewBoxHeight : DEFAULT_CANVAS_HEIGHT;
+
   const panZoom = usePanZoom({
-    minZoom: 0.35,
-    maxZoom: 6.0,
+    minZoom: DEFAULT_UI_CONFIG.machiningMobileMinZoom ?? 0.5,
+    maxZoom: DEFAULT_UI_CONFIG.machiningMobileMaxZoom ?? 6.0,
     zoomStep: 1.25,
-    targetViewBox: { width: DEFAULT_CANVAS_WIDTH, height: DEFAULT_CANVAS_HEIGHT },
+    targetViewBox: { width: targetWidth, height: targetHeight },
   });
+  const { resetView } = panZoom;
+
+  // Reset pan/zoom and contextual selection when switching piece, face, or rotation on mobile
+  const pieceId = piece?.id;
+  useEffect(() => {
+    setSelectedOp(null);
+    resetView();
+  }, [pieceId, vm.faceType, vm.rotationDeg, resetView]);
 
   const modalDialogRef = useRef<HTMLDivElement | null>(null);
   const hotkeyDepsRef = useRef({ vm, panZoom });
@@ -105,28 +160,28 @@ export function MachiningEditorModal(props: MachiningEditorModalProps): ReactEle
   if (!piece) return null;
 
   // SVG Drawing Coordinate Geometry
-  const targetWidth = DEFAULT_CANVAS_WIDTH;
-  const targetHeight = DEFAULT_CANVAS_HEIGHT;
   const margin = 50;
-  const turnOffset = vm.faceType === 'face-B' && vm.previewSheet?.requiresTurn ? 40 : 0;
+  const turnOffset = mobileLayout ? mobileLayout.turnOffset : (hasTurnBanner ? 40 : 0);
   const availableDrawW = targetWidth - 2 * margin;
   const availableDrawH = targetHeight - 2 * margin - turnOffset;
 
-  const scale = Math.min(availableDrawW / vm.pieceWidth, availableDrawH / vm.pieceHeight, 1.2);
-  const drawW = vm.pieceWidth * scale;
-  const drawH = vm.pieceHeight * scale;
+  const scale = mobileLayout
+    ? mobileLayout.scale
+    : Math.min(availableDrawW / vm.pieceWidth, availableDrawH / vm.pieceHeight, 1.2);
+  const drawW = mobileLayout ? mobileLayout.drawW : vm.pieceWidth * scale;
+  const drawH = mobileLayout ? mobileLayout.drawH : vm.pieceHeight * scale;
 
-  const originX = margin + (availableDrawW - drawW) / 2;
-  const originY = margin + (availableDrawH - drawH) / 2 + turnOffset;
+  const originX = mobileLayout ? mobileLayout.originX : margin + (availableDrawW - drawW) / 2;
+  const originY = mobileLayout ? mobileLayout.originY : margin + (availableDrawH - drawH) / 2 + turnOffset;
 
   // Datum Reference Origin Marker at bottom-left
-  const datumX = originX;
-  const datumY = originY + drawH;
+  const datumX = mobileLayout ? mobileLayout.datumX : originX;
+  const datumY = mobileLayout ? mobileLayout.datumY : originY + drawH;
 
   const toSvgX = (mm: number) => datumX + mm * scale;
   const toSvgY = (mm: number) => datumY - mm * scale;
 
-  // Convert client pointer to local mm coordinates accounting for pan & zoom
+  // Convert client pointer to local mm coordinates accounting for preserveAspectRatio="xMidYMid meet", pan & zoom
   const handleSvgPointer = (e: React.PointerEvent<SVGSVGElement>, isClick = false) => {
     if (!svgRef.current) return;
 
@@ -136,8 +191,13 @@ export function MachiningEditorModal(props: MachiningEditorModalProps): ReactEle
     }
 
     const rect = svgRef.current.getBoundingClientRect();
-    const svgPxX = ((e.clientX - rect.left) / rect.width) * targetWidth;
-    const svgPxY = ((e.clientY - rect.top) / rect.height) * targetHeight;
+    const fitScale = Math.min(rect.width / targetWidth, rect.height / targetHeight) || 1;
+    const renderedW = targetWidth * fitScale;
+    const renderedH = targetHeight * fitScale;
+    const offsetX = (rect.width - renderedW) / 2;
+    const offsetY = (rect.height - renderedH) / 2;
+    const svgPxX = (e.clientX - rect.left - offsetX) / fitScale;
+    const svgPxY = (e.clientY - rect.top - offsetY) / fitScale;
 
     const unpannedSvgX = (svgPxX - panZoom.pan.x) / panZoom.zoom;
     const unpannedSvgY = (svgPxY - panZoom.pan.y) / panZoom.zoom;
@@ -171,6 +231,99 @@ export function MachiningEditorModal(props: MachiningEditorModalProps): ReactEle
       ? vm.previewSheet.faceAOperations
       : vm.previewSheet.faceBOperations
     : [];
+
+  const selectOperationFromTap = (target: EventTarget | null) => {
+    const el = target instanceof Element ? target.closest('[data-op-id]') : null;
+    const opId = el?.getAttribute('data-op-id');
+    if (!opId) {
+      setSelectedOp(null);
+      return;
+    }
+
+    const benchRow = vm.benchOperationsTable.find((r) => r.id === opId);
+    if (benchRow) {
+      setSelectedOp({
+        id: benchRow.id,
+        title: benchRow.label,
+        datumX: benchRow.datumX,
+        datumY: benchRow.datumY,
+        sizeText: benchRow.sizeDescription,
+        depthText: benchRow.toolDescription,
+        faceLabel: vm.faceType === 'face-A' ? 'Cara A' : 'Cara B',
+        isCustom: benchRow.isCustom,
+      });
+      return;
+    }
+
+    const faceOp = currentFaceOps.find((o) => o.id === opId);
+    if (faceOp) {
+      const d = vm.toDatumCoords(faceOp.xMm, faceOp.yMm);
+      setSelectedOp({
+        id: faceOp.id,
+        title: faceOp.description,
+        datumX: d.x,
+        datumY: d.y,
+        sizeText: `Ø${faceOp.diameterMm} mm`,
+        depthText: `${faceOp.depthMm} mm (${faceOp.isThrough ? 'Pasante' : 'Ciego'})`,
+        faceLabel: vm.faceType === 'face-A' ? 'Cara A' : 'Cara B',
+        isCustom: false,
+      });
+      return;
+    }
+
+    const customOp = vm.pieceCustomOps.find((o) => o.id === opId);
+    if (customOp) {
+      let x = 0;
+      let y = 0;
+      let title = customOp.kind.toUpperCase();
+      let sizeText = '';
+      let depthText = '';
+      if (customOp.kind === 'drill') {
+        x = customOp.xMm;
+        y = customOp.yMm;
+        title = 'Perforación manual';
+        sizeText = `Ø${customOp.diameterMm} mm`;
+        depthText = `${customOp.depthMm} mm`;
+      } else if (customOp.kind === 'groove') {
+        x = customOp.axis === 'y' ? customOp.offsetMm : 0;
+        y = customOp.axis === 'x' ? customOp.offsetMm : 0;
+        title = `Ranura (${customOp.axis.toUpperCase()})`;
+        sizeText = `${customOp.widthMm} mm ancho`;
+        depthText = `${customOp.depthMm} mm prof.`;
+      } else if (customOp.kind === 'cutout') {
+        x = customOp.xMm;
+        y = customOp.yMm;
+        title = 'Cajeado / Calado';
+        sizeText = `${customOp.widthMm} × ${customOp.heightMm} mm`;
+        depthText = `${customOp.depthMm} mm prof.`;
+      } else if (customOp.kind === 'rebate') {
+        title = `Rebaje (${customOp.edge})`;
+        sizeText = `${customOp.widthMm} mm ancho`;
+        depthText = `${customOp.depthMm} mm prof.`;
+      } else if (customOp.kind === 'hole-series') {
+        x = customOp.startXMm;
+        y = customOp.startYMm;
+        title = `Cremallera Sist. 32 (${customOp.count}x)`;
+        sizeText = `Ø${customOp.diameterMm} mm • Paso ${customOp.pitchMm} mm`;
+        depthText = `${customOp.depthMm} mm prof.`;
+      } else if (customOp.kind === 'edge-profile') {
+        title = `Perfil ${customOp.profileKind} (${customOp.edge})`;
+        sizeText = `${customOp.widthMm} mm`;
+        depthText = `${customOp.depthMm} mm`;
+      }
+      const d = vm.toDatumCoords(x, y);
+      setSelectedOp({
+        id: customOp.id,
+        title,
+        datumX: d.x,
+        datumY: d.y,
+        sizeText,
+        depthText,
+        faceLabel: vm.faceType === 'face-A' ? 'Cara A' : 'Cara B',
+        isCustom: true,
+      });
+    }
+  };
 
   return (
     <div
@@ -232,9 +385,20 @@ export function MachiningEditorModal(props: MachiningEditorModalProps): ReactEle
             </p>
           </div>
           <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', flexShrink: 0 }}>
+            {isMobileLayout && (
+              <button
+                type="button"
+                className="m3-btn m3-btn--small m3-btn--tonal"
+                onClick={() => vm.setFaceType(vm.faceType === 'face-A' ? 'face-B' : 'face-A')}
+                aria-label="Cambiar entre Cara A y Cara B"
+                style={{ minHeight: '44px', fontWeight: 700, whiteSpace: 'nowrap', padding: '0 0.65rem' }}
+              >
+                {vm.faceType === 'face-A' ? 'Cara A 🔄' : 'Cara B 🔄'}
+              </button>
+            )}
             <button
               type="button"
-              className="m3-btn m3-btn--small m3-btn--tonal"
+              className={`m3-btn m3-btn--small m3-btn--tonal ${isMobileLayout ? 'desktop-only-control' : ''}`}
               onClick={vm.handleExportDxf}
               title="Descargar archivo AutoCAD R12 DXF para mecanizado CNC"
               aria-label="Descargar DXF de la pieza"
@@ -1343,15 +1507,39 @@ export function MachiningEditorModal(props: MachiningEditorModalProps): ReactEle
                   height="100%"
                   style={{
                     backgroundColor: 'var(--md-sys-color-surface-container-lowest)',
-                    cursor: panZoom.isPanning || panZoom.mode === 'pan' ? 'grabbing' : 'crosshair',
+                    cursor: panZoom.isPanning || panZoom.mode === 'pan' || (isMobileLayout && mobileCanvasMode === 'navigate') ? 'grab' : 'crosshair',
                     userSelect: 'none',
                     touchAction: 'none',
                   }}
                   onWheel={panZoom.handleWheel}
-                  onTouchStart={panZoom.handleTouchStart}
+                  onTouchStart={(e) => {
+                    if (e.touches.length >= 2) {
+                      mobileGestureRef.current.wasMultiTouch = true;
+                      mobileGestureRef.current.pointerId = null;
+                    }
+                    panZoom.handleTouchStart(e);
+                  }}
                   onTouchMove={panZoom.handleTouchMove}
-                  onTouchEnd={panZoom.handleTouchEnd}
+                  onTouchEnd={(e) => {
+                    panZoom.handleTouchEnd(e);
+                    if (e.touches.length === 0) {
+                      setTimeout(() => {
+                        mobileGestureRef.current.wasMultiTouch = false;
+                      }, 40);
+                    }
+                  }}
                   onPointerDown={(e) => {
+                    if (isMobileLayout) {
+                      if (mobileGestureRef.current.wasMultiTouch) return;
+                      mobileGestureRef.current.pointerId = e.pointerId;
+                      mobileGestureRef.current.startX = e.clientX;
+                      mobileGestureRef.current.startY = e.clientY;
+                      mobileGestureRef.current.moved = false;
+                      if (mobileCanvasMode === 'navigate') {
+                        panZoom.startPan(e.clientX, e.clientY, svgRef.current);
+                      }
+                      return;
+                    }
                     if (e.button === 1 || e.button === 2 || panZoom.mode === 'pan') {
                       panZoom.startPan(e.clientX, e.clientY, svgRef.current);
                       return;
@@ -1359,14 +1547,65 @@ export function MachiningEditorModal(props: MachiningEditorModalProps): ReactEle
                     handleSvgPointer(e, true);
                   }}
                   onPointerMove={(e) => {
+                    if (isMobileLayout) {
+                      if (mobileGestureRef.current.wasMultiTouch) return;
+                      if (mobileGestureRef.current.pointerId === e.pointerId) {
+                        const dist = Math.hypot(
+                          e.clientX - mobileGestureRef.current.startX,
+                          e.clientY - mobileGestureRef.current.startY,
+                        );
+                        if (dist > (DEFAULT_UI_CONFIG.machiningCanvasTapThresholdPx ?? 8)) {
+                          mobileGestureRef.current.moved = true;
+                        }
+                      }
+                      if (panZoom.isPanning && mobileCanvasMode === 'navigate') {
+                        panZoom.updatePan(e.clientX, e.clientY);
+                      }
+                      return;
+                    }
                     if (panZoom.isPanning) {
                       panZoom.updatePan(e.clientX, e.clientY);
                       return;
                     }
                     handleSvgPointer(e, false);
                   }}
-                  onPointerUp={() => {
+                  onPointerUp={(e) => {
+                    if (isMobileLayout) {
+                      const g = mobileGestureRef.current;
+                      const wasTap = !g.moved && !g.wasMultiTouch && g.pointerId === e.pointerId;
+                      g.pointerId = null;
+                      if (panZoom.isPanning) panZoom.endPan();
+                      if (wasTap) {
+                        const now = Date.now();
+                        if (now - g.lastTapAt < 300 && mobileCanvasMode === 'navigate') {
+                          g.lastTapAt = 0;
+                          panZoom.resetView();
+                          return;
+                        }
+                        g.lastTapAt = now;
+                        if (mobileCanvasMode === 'place') {
+                          handleSvgPointer(e, true);
+                        } else {
+                          selectOperationFromTap(e.target);
+                        }
+                      }
+                      return;
+                    }
                     if (panZoom.isPanning) panZoom.endPan();
+                  }}
+                  onPointerCancel={() => {
+                    mobileGestureRef.current.pointerId = null;
+                    if (panZoom.isPanning) panZoom.endPan();
+                  }}
+                  onClick={(e) => {
+                    if (
+                      isMobileLayout &&
+                      mobileCanvasMode === 'navigate' &&
+                      !mobileGestureRef.current.moved &&
+                      !mobileGestureRef.current.wasMultiTouch
+                    ) {
+                      selectOperationFromTap(e.target);
+                    }
                   }}
                   onPointerLeave={() => {
                     if (panZoom.isPanning) panZoom.endPan();
@@ -1378,8 +1617,8 @@ export function MachiningEditorModal(props: MachiningEditorModalProps): ReactEle
                     {/* Turn banner for Face B */}
                     {vm.faceType === 'face-B' && vm.previewSheet?.requiresTurn && (
                       <g>
-                        <rect x="20" y="12" width={targetWidth - 40} height="32" rx="6" fill="#fff3cd" stroke="#ffc107" strokeWidth="1.5" />
-                        <text x={targetWidth / 2} y="32" textAnchor="middle" fontSize="13" fontWeight="bold" fill="#664d03">
+                        <rect x="20" y="10" width={targetWidth - 40} height="28" rx="6" fill="#fff3cd" stroke="#ffc107" strokeWidth="1.5" />
+                        <text x={targetWidth / 2} y="28" textAnchor="middle" fontSize={isMobileLayout ? '11' : '13'} fontWeight="bold" fill="#664d03">
                           ⚠️ ATENCIÓN: GIRAR LA PIEZA PARA MECANIZAR CARA B
                         </text>
                       </g>
@@ -1397,6 +1636,29 @@ export function MachiningEditorModal(props: MachiningEditorModalProps): ReactEle
                         stroke="#1f1f1f"
                         strokeWidth="2"
                       />
+
+                      {/* Overall Dimensions (Ancho / Alto) */}
+                      <text
+                        x={originX + drawW / 2}
+                        y={datumY + (isMobileLayout ? 28 : 22)}
+                        textAnchor="middle"
+                        fontSize={isMobileLayout ? '12' : '11'}
+                        fontWeight="bold"
+                        fill="var(--md-sys-color-on-surface, #1f1f1f)"
+                      >
+                        Ancho: {vm.pieceWidth} mm
+                      </text>
+                      <text
+                        x={originX - (isMobileLayout ? 20 : 18)}
+                        y={originY + drawH / 2}
+                        textAnchor="middle"
+                        fontSize={isMobileLayout ? '12' : '11'}
+                        fontWeight="bold"
+                        fill="var(--md-sys-color-on-surface, #1f1f1f)"
+                        transform={`rotate(-90, ${originX - (isMobileLayout ? 20 : 18)}, ${originY + drawH / 2})`}
+                      >
+                        Alto: {vm.pieceHeight} mm
+                      </text>
 
                       {/* Millimetric Shop Bench Grid */}
                       {vm.showGrid && (
@@ -1434,20 +1696,20 @@ export function MachiningEditorModal(props: MachiningEditorModalProps): ReactEle
                         </g>
                       )}
 
-                      {/* Banded Edges */}
+                      {/* Banded Edges (Latón Brass) */}
                       {vm.showEdgeBanding && (
                         <>
                           {vm.previewSheet?.bandedEdges.top && (
-                            <line x1={originX} y1={originY} x2={originX + drawW} y2={originY} stroke="#0b57d0" strokeWidth="4" />
+                            <line x1={originX} y1={originY} x2={originX + drawW} y2={originY} stroke="var(--accent, #b08a3e)" strokeWidth="4" />
                           )}
                           {vm.previewSheet?.bandedEdges.bottom && (
-                            <line x1={originX} y1={originY + drawH} x2={originX + drawW} y2={originY + drawH} stroke="#0b57d0" strokeWidth="4" />
+                            <line x1={originX} y1={originY + drawH} x2={originX + drawW} y2={originY + drawH} stroke="var(--accent, #b08a3e)" strokeWidth="4" />
                           )}
                           {vm.previewSheet?.bandedEdges.left && (
-                            <line x1={originX} y1={originY} x2={originX} y2={originY + drawH} stroke="#0b57d0" strokeWidth="4" />
+                            <line x1={originX} y1={originY} x2={originX} y2={originY + drawH} stroke="var(--accent, #b08a3e)" strokeWidth="4" />
                           )}
                           {vm.previewSheet?.bandedEdges.right && (
-                            <line x1={originX + drawW} y1={originY} x2={originX + drawW} y2={originY + drawH} stroke="#0b57d0" strokeWidth="4" />
+                            <line x1={originX + drawW} y1={originY} x2={originX + drawW} y2={originY + drawH} stroke="var(--accent, #b08a3e)" strokeWidth="4" />
                           )}
                         </>
                       )}
@@ -1547,10 +1809,23 @@ export function MachiningEditorModal(props: MachiningEditorModalProps): ReactEle
                     const cx = toSvgX(op.xMm);
                     const cy = toSvgY(op.yMm);
                     const r = Math.max(3, (op.diameterMm / 2) * scale);
+                    const hitR = Math.max(r + 6, DEFAULT_UI_CONFIG.machiningOperationHitRadiusPx ?? 14);
                     const isHinge = op.diameterMm >= 30;
+                    const isSel = selectedOp?.id === op.id;
 
                     return (
-                      <g key={op.id}>
+                      <g key={op.id} data-op-id={op.id} style={{ cursor: 'pointer' }}>
+                        <circle cx={cx} cy={cy} r={hitR} fill="transparent" />
+                        {isSel && (
+                          <circle
+                            cx={cx}
+                            cy={cy}
+                            r={r + 5}
+                            fill="none"
+                            stroke="var(--md-sys-color-primary, #0b57d0)"
+                            strokeWidth="2"
+                          />
+                        )}
                         <circle
                           cx={cx}
                           cy={cy}
@@ -1562,7 +1837,8 @@ export function MachiningEditorModal(props: MachiningEditorModalProps): ReactEle
                         <text
                           x={cx + r + 4}
                           y={cy + 3}
-                          fontSize="9"
+                          fontSize={isMobileLayout ? '10' : '9'}
+                          fontWeight={isSel ? 'bold' : 'normal'}
                           fill="#1f1f1f"
                         >
                           Ø{op.diameterMm}
@@ -1575,12 +1851,18 @@ export function MachiningEditorModal(props: MachiningEditorModalProps): ReactEle
                   {vm.pieceCustomOps
                     .filter((op) => op.faceType === vm.faceType)
                     .map((op) => {
+                      const isSel = selectedOp?.id === op.id;
                       if (op.kind === 'drill') {
                         const cx = toSvgX(op.xMm);
                         const cy = toSvgY(op.yMm);
                         const r = Math.max(3, (op.diameterMm / 2) * scale);
+                        const hitR = Math.max(r + 6, DEFAULT_UI_CONFIG.machiningOperationHitRadiusPx ?? 14);
                         return (
-                          <g key={op.id}>
+                          <g key={op.id} data-op-id={op.id} style={{ cursor: 'pointer' }}>
+                            <circle cx={cx} cy={cy} r={hitR} fill="transparent" />
+                            {isSel && (
+                              <circle cx={cx} cy={cy} r={r + 5} fill="none" stroke="#0b57d0" strokeWidth="2" />
+                            )}
                             <circle
                               cx={cx}
                               cy={cy}
@@ -1591,7 +1873,7 @@ export function MachiningEditorModal(props: MachiningEditorModalProps): ReactEle
                             />
                             <line x1={cx - r - 2} y1={cy} x2={cx + r + 2} y2={cy} stroke="#0b57d0" strokeWidth="1" />
                             <line x1={cx} y1={cy - r - 2} x2={cx} y2={cy + r + 2} stroke="#0b57d0" strokeWidth="1" />
-                            <text x={cx + r + 4} y={cy + 3} fontSize="9" fontWeight="bold" fill="#0b57d0">
+                            <text x={cx + r + 4} y={cy + 3} fontSize={isMobileLayout ? '10' : '9'} fontWeight="bold" fill="#0b57d0">
                               Ø{op.diameterMm}
                             </text>
                           </g>
@@ -1609,7 +1891,7 @@ export function MachiningEditorModal(props: MachiningEditorModalProps): ReactEle
                         );
 
                         return (
-                          <g key={op.id}>
+                          <g key={op.id} data-op-id={op.id} style={{ cursor: 'pointer' }}>
                             {/* Pitch centerline */}
                             <line
                               x1={startSvgX}
@@ -1626,15 +1908,17 @@ export function MachiningEditorModal(props: MachiningEditorModalProps): ReactEle
                               const hy = toSvgY(op.axis === 'y' ? op.startYMm + i * op.pitchMm : op.startYMm);
                               const hr = Math.max(2.5, (op.diameterMm / 2) * scale);
                               return (
-                                <circle
-                                  key={i}
-                                  cx={hx}
-                                  cy={hy}
-                                  r={hr}
-                                  fill="#0b57d0"
-                                  stroke="#ffffff"
-                                  strokeWidth="1"
-                                />
+                                <g key={i}>
+                                  <circle cx={hx} cy={hy} r={Math.max(hr + 6, 12)} fill="transparent" />
+                                  <circle
+                                    cx={hx}
+                                    cy={hy}
+                                    r={hr}
+                                    fill="#0b57d0"
+                                    stroke="#ffffff"
+                                    strokeWidth="1"
+                                  />
+                                </g>
                               );
                             })}
                             <text
@@ -1657,15 +1941,22 @@ export function MachiningEditorModal(props: MachiningEditorModalProps): ReactEle
                         const gw = isX ? drawW : op.widthMm * scale;
                         const gh = isX ? op.widthMm * scale : drawH;
                         return (
-                          <g key={op.id}>
+                          <g key={op.id} data-op-id={op.id} style={{ cursor: 'pointer' }}>
+                            <rect
+                              x={isX ? gx : gx - 6}
+                              y={isX ? gy - 6 : gy}
+                              width={isX ? gw : gw + 12}
+                              height={isX ? gh + 12 : gh}
+                              fill="transparent"
+                            />
                             <rect
                               x={gx}
                               y={gy}
                               width={gw}
                               height={gh}
                               fill="rgba(68, 71, 70, 0.3)"
-                              stroke="#444746"
-                              strokeWidth="1"
+                              stroke={isSel ? '#0b57d0' : '#444746'}
+                              strokeWidth={isSel ? '2' : '1'}
                             />
                             <text x={gx + 4} y={gy + 10} fontSize="8" fill="#444746">
                               Ranura {op.axis.toUpperCase()} ({op.widthMm}x{op.depthMm}mm)
@@ -1683,7 +1974,7 @@ export function MachiningEditorModal(props: MachiningEditorModalProps): ReactEle
                         const rw = isTop || isBottom ? drawW : op.widthMm * scale;
                         const rh = isTop || isBottom ? op.widthMm * scale : drawH;
                         return (
-                          <g key={op.id}>
+                          <g key={op.id} data-op-id={op.id} style={{ cursor: 'pointer' }}>
                             <rect
                               x={rx}
                               y={ry}
@@ -1691,7 +1982,7 @@ export function MachiningEditorModal(props: MachiningEditorModalProps): ReactEle
                               height={rh}
                               fill="rgba(217, 119, 6, 0.25)"
                               stroke="#d97706"
-                              strokeWidth="1.5"
+                              strokeWidth={isSel ? '2.5' : '1.5'}
                               strokeDasharray="4 2"
                             />
                             <text x={rx + 4} y={ry + 11} fontSize="8" fontWeight="bold" fill="#b45309">
@@ -1717,7 +2008,7 @@ export function MachiningEditorModal(props: MachiningEditorModalProps): ReactEle
                         });
 
                         return (
-                          <g key={op.id}>
+                          <g key={op.id} data-op-id={op.id} style={{ cursor: 'pointer' }}>
                             <rect
                               x={px}
                               y={py}
@@ -1725,7 +2016,7 @@ export function MachiningEditorModal(props: MachiningEditorModalProps): ReactEle
                               height={ph}
                               fill="rgba(186, 26, 26, 0.25)"
                               stroke="#ba1a1a"
-                              strokeWidth="1.5"
+                              strokeWidth={isSel ? '2.5' : '1.5'}
                             />
                             {/* Render Corner Relief circles (dog-bone or natural-radius) */}
                             {pocketRelief.corners.map((c, i) => {
@@ -1766,7 +2057,7 @@ export function MachiningEditorModal(props: MachiningEditorModalProps): ReactEle
                         const pw = op.widthMm * scale;
 
                         return (
-                          <g key={op.id}>
+                          <g key={op.id} data-op-id={op.id} style={{ cursor: 'pointer' }}>
                             {isTop && (
                               <rect x={originX} y={originY} width={drawW} height={pw} fill="rgba(147, 51, 234, 0.25)" stroke="#9333ea" strokeWidth="1" strokeDasharray="2 2" />
                             )}
@@ -2111,39 +2402,453 @@ export function MachiningEditorModal(props: MachiningEditorModalProps): ReactEle
           </div>
         </div>
 
-        {/* Mobile View Switcher (Bottom Navigation Bar) */}
-        <div className="machining-editor-mobile-tabs" role="tablist" aria-label="Vistas del editor de mecanizados">
-          <div className="m3-segmented-button" style={{ width: '100%' }}>
-            <button
-              type="button"
-              className={`m3-segmented-button__item ${mobileTab === 'canvas' ? 'selected' : ''}`}
-              onClick={() => setMobileTab('canvas')}
-            >
-              📐 Plano 2D
-            </button>
-            <button
-              type="button"
-              className={`m3-segmented-button__item ${mobileTab === 'controls' ? 'selected' : ''}`}
-              onClick={() => setMobileTab('controls')}
-            >
-              ⚙️ Parámetros
-            </button>
-            <button
-              type="button"
-              className={`m3-segmented-button__item ${mobileTab === 'list' ? 'selected' : ''}`}
-              onClick={() => setMobileTab('list')}
-            >
-              📋 Manuales ({vm.pieceCustomOps.length})
-            </button>
-            <button
-              type="button"
-              className={`m3-segmented-button__item ${mobileTab === 'table' ? 'selected' : ''}`}
-              onClick={() => setMobileTab('table')}
-            >
-              📊 Tabla ({vm.benchOperationsTable.length})
-            </button>
+        {/* Mobile Canvas-First Contextual Overlays & Bottom Sheets */}
+        {isMobileLayout && (
+          <>
+            {/* Selected Operation Contextual Floating Card */}
+            {selectedOp && activeMobileSheet === 'none' && mobileCanvasMode === 'navigate' && (
+              <div className="machining-mobile-inspector-card" role="region" aria-label="Detalle de operación seleccionada">
+                <div className="machining-mobile-inspector-card__header">
+                  <div>
+                    <strong>{selectedOp.title}</strong>
+                    <span className="m3-badge m3-badge--neutral" style={{ marginLeft: '0.4rem' }}>
+                      {selectedOp.faceLabel}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="m3-btn m3-btn--text"
+                    onClick={() => setSelectedOp(null)}
+                    aria-label="Cerrar detalle de operación"
+                    style={{ minHeight: '40px', minWidth: '40px', padding: '0 0.4rem' }}
+                  >
+                    ✕
+                  </button>
+                </div>
+                <div className="machining-mobile-inspector-card__body">
+                  <span className="cota-badge">
+                    X: {selectedOp.datumX} mm | Y: {selectedOp.datumY} mm
+                  </span>
+                  <span style={{ fontSize: '0.82rem', color: 'var(--md-sys-color-on-surface-variant)' }}>
+                    {selectedOp.sizeText} • {selectedOp.depthText}
+                  </span>
+                </div>
+                {selectedOp.isCustom && (
+                  <div className="machining-mobile-inspector-card__actions">
+                    <button
+                      type="button"
+                      className="m3-btn m3-btn--small m3-btn--tonal"
+                      style={{ color: 'var(--md-sys-color-error)', minHeight: '44px' }}
+                      onClick={() => {
+                        vm.handleRemoveOperation(selectedOp.id);
+                        setSelectedOp(null);
+                      }}
+                    >
+                      🗑️ Eliminar operación
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Placement Mode Bar */}
+            {mobileCanvasMode === 'place' && activeMobileSheet === 'none' && (
+              <div className="machining-mobile-place-bar" role="region" aria-label="Modo ubicar mecanizado">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--md-sys-color-primary)' }}>
+                    📍 Tocá la placa para ubicar ({vm.opType === 'drill' ? 'Perforación' : vm.opType === 'hole-series' ? 'Sist. 32' : vm.opType === 'groove' ? 'Ranura' : vm.opType === 'rebate' ? 'Rebaje' : vm.opType === 'cutout' ? 'Calado' : vm.opType === 'edge-profile' ? 'Perfil' : 'Ensamble'})
+                  </span>
+                  {vm.cursorPosMm && (
+                    <span className="cota-badge">
+                      X:{vm.toDatumCoords(vm.cursorPosMm.x, vm.cursorPosMm.y).x} Y:{vm.toDatumCoords(vm.cursorPosMm.x, vm.cursorPosMm.y).y}
+                    </span>
+                  )}
+                </div>
+                <div style={{ display: 'flex', gap: '0.45rem', width: '100%' }}>
+                  <button
+                    type="button"
+                    className="m3-btn m3-btn--tonal"
+                    style={{ minHeight: '48px', flex: '0 0 auto' }}
+                    onClick={() => setMobileTab('controls')}
+                  >
+                    ⚙️ Parámetros
+                  </button>
+                  <button
+                    type="button"
+                    className="m3-btn m3-btn--primary"
+                    style={{ minHeight: '48px', flex: 1, fontWeight: 700 }}
+                    onClick={() => {
+                      vm.handleAddOperation();
+                      setMobileCanvasMode('navigate');
+                    }}
+                  >
+                    ✓ Aplicar
+                  </button>
+                  <button
+                    type="button"
+                    className="m3-btn m3-btn--outlined"
+                    style={{ minHeight: '48px', flex: '0 0 auto' }}
+                    onClick={() => setMobileCanvasMode('navigate')}
+                  >
+                    Listo
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Minimal 3-Button Thumb Zone Bar */}
+            {activeMobileSheet === 'none' && mobileCanvasMode === 'navigate' && (
+              <div className="machining-mobile-fab-bar" role="toolbar" aria-label="Acciones del plano taller">
+                <button
+                  type="button"
+                  className="m3-btn m3-btn--filled"
+                  onClick={() => setActiveMobileSheet('machine')}
+                  style={{ minHeight: '48px', flex: 1, fontWeight: 700 }}
+                >
+                  ➕ Mecanizar
+                </button>
+                <button
+                  type="button"
+                  className="m3-btn m3-btn--tonal"
+                  onClick={() => setActiveMobileSheet('cotas')}
+                  style={{ minHeight: '48px', flex: 1, fontWeight: 600 }}
+                >
+                  📊 Cotas ({vm.benchOperationsTable.length})
+                </button>
+                <button
+                  type="button"
+                  className="m3-btn m3-btn--outlined"
+                  onClick={() => setActiveMobileSheet('view')}
+                  style={{ minHeight: '48px', flex: '0 0 auto', padding: '0 0.85rem', fontWeight: 600 }}
+                >
+                  ⚙️ Vista
+                </button>
+              </div>
+            )}
+
+            {/* Mobile Bottom Sheets */}
+            {activeMobileSheet !== 'none' && (
+              <div
+                className="machining-mobile-sheet-overlay"
+                onClick={() => setActiveMobileSheet('none')}
+                role="dialog"
+                aria-modal="true"
+                aria-label={
+                  activeMobileSheet === 'view'
+                    ? 'Configuración de vista'
+                    : activeMobileSheet === 'cotas'
+                      ? 'Cotas de banco'
+                      : 'Herramientas de mecanizado'
+                }
+              >
+                <div className="machining-mobile-sheet" onClick={(e) => e.stopPropagation()}>
+                  <div className="machining-mobile-sheet__header">
+                    <h4 style={{ margin: 0, fontSize: '1rem' }}>
+                      {activeMobileSheet === 'view' && '⚙️ Configuración de Vista'}
+                      {activeMobileSheet === 'cotas' && `📊 Cotas de Banco (${vm.benchOperationsTable.length})`}
+                      {activeMobileSheet === 'machine' && '➕ Mecanizar Placa'}
+                    </h4>
+                    <button
+                      type="button"
+                      className="m3-btn m3-btn--tonal"
+                      onClick={() => setActiveMobileSheet('none')}
+                      aria-label="Cerrar panel"
+                      style={{ minHeight: '44px', minWidth: '44px' }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+
+                  <div className="machining-mobile-sheet__body">
+                    {activeMobileSheet === 'view' && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                        <div>
+                          <span style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '0.35rem' }}>
+                            Cara de la placa:
+                          </span>
+                          <div style={{ display: 'flex', gap: '0.5rem' }}>
+                            <button
+                              type="button"
+                              className={`m3-btn ${vm.faceType === 'face-A' ? 'm3-btn--filled' : 'm3-btn--outlined'}`}
+                              style={{ flex: 1, minHeight: '48px' }}
+                              onClick={() => vm.setFaceType('face-A')}
+                            >
+                              Cara A ({getFaceSemanticLabel(piece.role, 'face-A')})
+                            </button>
+                            <button
+                              type="button"
+                              className={`m3-btn ${vm.faceType === 'face-B' ? 'm3-btn--filled' : 'm3-btn--outlined'}`}
+                              style={{ flex: 1, minHeight: '48px' }}
+                              onClick={() => vm.setFaceType('face-B')}
+                            >
+                              Cara B ({getFaceSemanticLabel(piece.role, 'face-B')})
+                            </button>
+                          </div>
+                        </div>
+
+                        <div>
+                          <span style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '0.35rem' }}>
+                            📍 Esquina de Referencia (Datum 0,0):
+                          </span>
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.4rem' }}>
+                            {(
+                              [
+                                ['bottom-left', '↙️ Inf-Izq'],
+                                ['top-left', '↖️ Sup-Izq'],
+                                ['bottom-right', '↘️ Inf-Der'],
+                                ['top-right', '↗️ Sup-Der'],
+                              ] as const
+                            ).map(([corner, label]) => (
+                              <button
+                                key={corner}
+                                type="button"
+                                className={`m3-btn ${vm.datumCorner === corner ? 'm3-btn--filled' : 'm3-btn--tonal'}`}
+                                style={{ minHeight: '48px' }}
+                                onClick={() => vm.setDatumCorner(corner)}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div>
+                          <span style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '0.35rem' }}>
+                            Capas y Orientación:
+                          </span>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
+                            <button
+                              type="button"
+                              className="m3-btn m3-btn--tonal"
+                              style={{ minHeight: '48px' }}
+                              onClick={vm.handleRotateClockwise}
+                            >
+                              🔄 Girar ({vm.rotationDeg}°)
+                            </button>
+                            <button
+                              type="button"
+                              className={`m3-btn ${vm.showGrid ? 'm3-btn--filled' : 'm3-btn--outlined'}`}
+                              style={{ minHeight: '48px' }}
+                              onClick={() => vm.setShowGrid(!vm.showGrid)}
+                            >
+                              🏁 Red ({vm.gridPitch}mm)
+                            </button>
+                            <button
+                              type="button"
+                              className={`m3-btn ${vm.showProjections ? 'm3-btn--filled' : 'm3-btn--outlined'}`}
+                              style={{ minHeight: '48px' }}
+                              onClick={() => vm.setShowProjections(!vm.showProjections)}
+                            >
+                              👻 Huellas
+                            </button>
+                            <button
+                              type="button"
+                              className={`m3-btn ${vm.showEdgeBanding ? 'm3-btn--filled' : 'm3-btn--outlined'}`}
+                              style={{ minHeight: '48px' }}
+                              onClick={() => vm.setShowEdgeBanding(!vm.showEdgeBanding)}
+                            >
+                              🏷️ Cantos
+                            </button>
+                          </div>
+                        </div>
+
+                        <M3ToggleRow
+                          id="machining-enable-snaps-sheet"
+                          label="🧲 Snaps Magnéticos"
+                          checked={vm.enableSnaps}
+                          onChange={vm.setEnableSnaps}
+                          compact
+                        />
+
+                        <div>
+                          <span style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '0.35rem' }}>
+                            Zoom y Exportación:
+                          </span>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
+                            <button type="button" className="m3-btn m3-btn--tonal" style={{ minHeight: '48px', minWidth: '48px' }} onClick={panZoom.zoomOut}>
+                              ➖
+                            </button>
+                            <button type="button" className="m3-btn m3-btn--outlined" style={{ minHeight: '48px' }} onClick={panZoom.resetView}>
+                              ↺ {Math.round(panZoom.zoom * 100)}%
+                            </button>
+                            <button type="button" className="m3-btn m3-btn--tonal" style={{ minHeight: '48px', minWidth: '48px' }} onClick={panZoom.zoomIn}>
+                              ➕
+                            </button>
+                            <button
+                              type="button"
+                              className="m3-btn m3-btn--filled"
+                              style={{ minHeight: '48px', marginLeft: 'auto' }}
+                              onClick={() => {
+                                vm.handleExportDxf();
+                                setActiveMobileSheet('none');
+                              }}
+                            >
+                              📐 Exportar DXF
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {activeMobileSheet === 'machine' && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                        <div>
+                          <span style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '0.35rem' }}>
+                            Elegí una herramienta para ubicar en la placa:
+                          </span>
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.45rem' }}>
+                            {(
+                              [
+                                ['drill', '🔘 Perforación'],
+                                ['hole-series', '📏 Sist. 32'],
+                                ['groove', '➖ Ranura'],
+                                ['rebate', '🔲 Rebaje'],
+                                ['cutout', '⏹️ Calado'],
+                                ['edge-profile', '📐 Moldura'],
+                                ['fastener', '⚡ Ensambles'],
+                              ] as const
+                            ).map(([type, label]) => (
+                              <button
+                                key={type}
+                                type="button"
+                                className={`m3-btn ${vm.opType === type ? 'm3-btn--filled' : 'm3-btn--tonal'}`}
+                                style={{ minHeight: '48px', justifyContent: 'flex-start' }}
+                                onClick={() => {
+                                  vm.setOpType(type);
+                                  setMobileCanvasMode('place');
+                                  setActiveMobileSheet('none');
+                                }}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div>
+                          <span style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '0.35rem' }}>
+                            ⚡ Atajos de Banco (1 toque):
+                          </span>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                            <button
+                              type="button"
+                              className="m3-btn m3-btn--outlined"
+                              style={{ minHeight: '48px', justifyContent: 'flex-start' }}
+                              onClick={() => {
+                                vm.applyCupHingesPreset();
+                                setActiveMobileSheet('none');
+                              }}
+                            >
+                              🗄️ Bisagras Cazoleta Ø35 mm (Par)
+                            </button>
+                            <button
+                              type="button"
+                              className="m3-btn m3-btn--outlined"
+                              style={{ minHeight: '48px', justifyContent: 'flex-start' }}
+                              onClick={() => {
+                                vm.applySystem32ShelfPinsPreset();
+                                setActiveMobileSheet('none');
+                              }}
+                            >
+                              📏 Cremalleras Sist. 32 (Frente + Fondo)
+                            </button>
+                            <button
+                              type="button"
+                              className="m3-btn m3-btn--outlined"
+                              style={{ minHeight: '48px', justifyContent: 'flex-start' }}
+                              onClick={() => {
+                                vm.applyBackingGroovePreset();
+                                setActiveMobileSheet('none');
+                              }}
+                            >
+                              ➖ Ranura Fondo (15 mm)
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {activeMobileSheet === 'cotas' && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                        <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--md-sys-color-on-surface-variant)' }}>
+                          Cotas relativas a Datum{' '}
+                          <strong>
+                            {vm.datumCorner === 'bottom-left'
+                              ? 'Inferior Izquierdo'
+                              : vm.datumCorner === 'top-left'
+                                ? 'Superior Izquierdo'
+                                : vm.datumCorner === 'bottom-right'
+                                  ? 'Inferior Derecho'
+                                  : 'Superior Derecho'}
+                          </strong>{' '}
+                          ({vm.faceType === 'face-A' ? 'Cara A' : 'Cara B'})
+                        </p>
+                        {vm.benchOperationsTable.length === 0 ? (
+                          <p style={{ margin: 0, fontSize: '0.85rem' }}>No hay operaciones registradas en esta cara.</p>
+                        ) : (
+                          vm.benchOperationsTable.map((row) => {
+                            const isDone = Boolean(vm.completedOps[row.id]);
+                            return (
+                              <div
+                                key={row.id}
+                                className="m3-catalog-card"
+                                style={{
+                                  opacity: isDone ? 0.65 : 1,
+                                  textDecoration: isDone ? 'line-through' : undefined,
+                                }}
+                              >
+                                <div className="m3-catalog-card-header">
+                                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
+                                    <input
+                                      type="checkbox"
+                                      className="m3-checkbox"
+                                      checked={isDone}
+                                      onChange={() => vm.toggleOpCompleted(row.id)}
+                                    />
+                                    <strong>#{row.opNumber} {row.label}</strong>
+                                  </label>
+                                  <span className="m3-badge m3-badge--neutral">{row.sizeDescription}</span>
+                                </div>
+                                <div className="m3-catalog-card-row">
+                                  <span className="cota-badge">X: {row.datumX} mm | Y: {row.datumY} mm</span>
+                                  <span style={{ fontSize: '0.8rem', color: 'var(--md-sys-color-on-surface-variant)' }}>
+                                    {row.toolDescription} • {row.isCustom ? 'Manual' : 'Auto'}
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {/* Mobile View Switcher (kept for Controls tab access when editing parameters) */}
+        {(!isMobileLayout || mobileTab === 'controls') && (
+          <div className="machining-editor-mobile-tabs" role="tablist" aria-label="Vistas del editor de mecanizados">
+            <div className="m3-segmented-button" style={{ width: '100%' }}>
+              <button
+                type="button"
+                className={`m3-segmented-button__item ${mobileTab === 'canvas' ? 'selected' : ''}`}
+                onClick={() => setMobileTab('canvas')}
+              >
+                📐 Volver al Plano 2D
+              </button>
+              <button
+                type="button"
+                className={`m3-segmented-button__item ${mobileTab === 'controls' ? 'selected' : ''}`}
+                onClick={() => setMobileTab('controls')}
+              >
+                ⚙️ Parámetros
+              </button>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Footer */}
         <div className="m3-modal-footer desktop-only-control">

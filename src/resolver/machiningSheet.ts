@@ -310,6 +310,74 @@ function distributeTicks1D(
   return sorted;
 }
 
+export interface ResponsiveCanvasLayout {
+  viewBoxWidth: number;
+  viewBoxHeight: number;
+  scale: number;
+  drawW: number;
+  drawH: number;
+  originX: number;
+  originY: number;
+  datumX: number;
+  datumY: number;
+  turnOffset: number;
+}
+
+/**
+ * Pure helper computing a responsive SVG viewBox and drawing coordinates
+ * tailored to the piece's real aspect ratio (and optional 90°/270° rotation),
+ * maximizing board fill on mobile screens without fixed 800x520 dead borders.
+ */
+export function computeResponsiveCanvasLayout(
+  pieceWidthMm: number,
+  pieceHeightMm: number,
+  options: {
+    rotationDeg?: number;
+    hasTurnBanner?: boolean;
+    compact?: boolean;
+  } = {},
+): ResponsiveCanvasLayout {
+  const safeW = Math.max(1, pieceWidthMm);
+  const safeH = Math.max(1, pieceHeightMm);
+  const rot = ((options.rotationDeg ?? 0) % 360 + 360) % 360;
+  const isQuarterTurn = rot === 90 || rot === 270;
+  const effectiveW = isQuarterTurn ? safeH : safeW;
+  const effectiveH = isQuarterTurn ? safeW : safeH;
+
+  const isPortrait = effectiveH >= effectiveW;
+  const targetDrawW = options.compact ? (isPortrait ? 340 : 460) : 460;
+  const targetDrawH = options.compact ? (isPortrait ? 460 : 320) : 340;
+
+  const scale = Math.min(targetDrawW / safeW, targetDrawH / safeH, 1.5);
+  const drawW = safeW * scale;
+  const drawH = safeH * scale;
+
+  const turnOffset = options.hasTurnBanner ? 38 : 0;
+  const visualW = isQuarterTurn ? drawH : drawW;
+  const visualH = isQuarterTurn ? drawW : drawH;
+
+  const viewBoxWidth = Math.ceil(visualW + 96);
+  const viewBoxHeight = Math.ceil(visualH + 86 + turnOffset);
+
+  const originX = (viewBoxWidth - drawW) / 2;
+  const originY = turnOffset + (viewBoxHeight - turnOffset - drawH) / 2;
+  const datumX = originX;
+  const datumY = originY + drawH;
+
+  return {
+    viewBoxWidth,
+    viewBoxHeight,
+    scale,
+    drawW,
+    drawH,
+    originX,
+    originY,
+    datumX,
+    datumY,
+    turnOffset,
+  };
+}
+
 /**
  * Renders an SVG technical drawing for Face A or Face B of a piece.
  */
@@ -496,11 +564,14 @@ export function renderPieceMachiningSvg(
 
         svgParts.push(`
           <!-- Custom Groove (X) -->
-          <rect x="${gx}" y="${gy}" width="${gw}" height="${gh}" fill="#0b57d0" fill-opacity="0.22" stroke="#0b57d0" stroke-width="1.2" stroke-dasharray="4 2" />
-          <line x1="${originX}" y1="${gy + gh / 2}" x2="${originX - 10}" y2="${gy + gh / 2}" stroke="#0b57d0" stroke-width="1" />
-          <text x="${gx + gw / 2}" y="${gy + gh / 2 + 3}" text-anchor="middle" font-size="7.5" font-weight="bold" fill="#0b57d0">
-            Ranura ${cop.widthMm}x${cop.depthMm}mm (Y: ${cop.offsetMm}mm)
-          </text>
+          <g data-op-id="${cop.id}" data-op-kind="custom" style="cursor: pointer;">
+            <rect x="${gx}" y="${gy - 6}" width="${gw}" height="${gh + 12}" fill="transparent" />
+            <rect x="${gx}" y="${gy}" width="${gw}" height="${gh}" fill="#0b57d0" fill-opacity="0.22" stroke="#0b57d0" stroke-width="1.2" stroke-dasharray="4 2" />
+            <line x1="${originX}" y1="${gy + gh / 2}" x2="${originX - 10}" y2="${gy + gh / 2}" stroke="#0b57d0" stroke-width="1" />
+            <text x="${gx + gw / 2}" y="${gy + gh / 2 + 3}" text-anchor="middle" font-size="7.5" font-weight="bold" fill="#0b57d0">
+              Ranura ${cop.widthMm}x${cop.depthMm}mm (Y: ${cop.offsetMm}mm)
+            </text>
+          </g>
         `);
       } else {
         const gw = Math.max(3, cop.widthMm * scale);
@@ -511,11 +582,14 @@ export function renderPieceMachiningSvg(
 
         svgParts.push(`
           <!-- Custom Groove (Y) -->
-          <rect x="${gx}" y="${gy}" width="${gw}" height="${gh}" fill="#0b57d0" fill-opacity="0.22" stroke="#0b57d0" stroke-width="1.2" stroke-dasharray="4 2" />
-          <line x1="${gx + gw / 2}" y1="${datumY}" x2="${gx + gw / 2}" y2="${datumY + 10}" stroke="#0b57d0" stroke-width="1" />
-          <text x="${grooveTextX}" y="${gy + gh / 2}" text-anchor="middle" font-size="${cotaFontSize}" font-weight="bold" fill="#0b57d0" transform="rotate(-90, ${grooveTextX}, ${gy + gh / 2})">
-            Ranura ${cop.widthMm}x${cop.depthMm}mm (X: ${cop.offsetMm}mm)
-          </text>
+          <g data-op-id="${cop.id}" data-op-kind="custom" style="cursor: pointer;">
+            <rect x="${gx - 6}" y="${gy}" width="${gw + 12}" height="${gh}" fill="transparent" />
+            <rect x="${gx}" y="${gy}" width="${gw}" height="${gh}" fill="#0b57d0" fill-opacity="0.22" stroke="#0b57d0" stroke-width="1.2" stroke-dasharray="4 2" />
+            <line x1="${gx + gw / 2}" y1="${datumY}" x2="${gx + gw / 2}" y2="${datumY + 10}" stroke="#0b57d0" stroke-width="1" />
+            <text x="${grooveTextX}" y="${gy + gh / 2}" text-anchor="middle" font-size="${cotaFontSize}" font-weight="bold" fill="#0b57d0" transform="rotate(-90, ${grooveTextX}, ${gy + gh / 2})">
+              Ranura ${cop.widthMm}x${cop.depthMm}mm (X: ${cop.offsetMm}mm)
+            </text>
+          </g>
         `);
       }
     } else if (cop.kind === 'rebate') {
@@ -545,10 +619,12 @@ export function renderPieceMachiningSvg(
       const rebateEdgeLabel = edgeEsMap[cop.edge] ?? cop.edge;
       svgParts.push(`
         <!-- Custom Rebate -->
-        <rect x="${rx}" y="${ry}" width="${rw}" height="${rh}" fill="#ffd8e4" fill-opacity="0.45" stroke="#b3261e" stroke-width="1.2" />
-        <text x="${rx + rw / 2}" y="${ry + rh / 2 + 3}" text-anchor="middle" font-size="7.5" font-weight="bold" fill="#b3261e">
-          Rebaje ${rebateEdgeLabel} ${cop.widthMm}×${cop.depthMm} mm
-        </text>
+        <g data-op-id="${cop.id}" data-op-kind="custom" style="cursor: pointer;">
+          <rect x="${rx}" y="${ry}" width="${rw}" height="${rh}" fill="#ffd8e4" fill-opacity="0.45" stroke="#b3261e" stroke-width="1.2" />
+          <text x="${rx + rw / 2}" y="${ry + rh / 2 + 3}" text-anchor="middle" font-size="7.5" font-weight="bold" fill="#b3261e">
+            Rebaje ${rebateEdgeLabel} ${cop.widthMm}×${cop.depthMm} mm
+          </text>
+        </g>
       `);
     } else if (cop.kind === 'cutout') {
       const pw = cop.widthMm * scale;
@@ -558,12 +634,14 @@ export function renderPieceMachiningSvg(
 
       svgParts.push(`
         <!-- Custom Pocket / Cutout -->
-        <rect x="${px}" y="${py}" width="${pw}" height="${ph}" rx="3" fill="#00639b" fill-opacity="0.2" stroke="#00639b" stroke-width="1.5" />
-        <line x1="${originX}" y1="${py + ph / 2}" x2="${px}" y2="${py + ph / 2}" stroke="#747775" stroke-dasharray="2 2" stroke-width="1" />
-        <line x1="${px + pw / 2}" y1="${datumY}" x2="${px + pw / 2}" y2="${py + ph}" stroke="#747775" stroke-dasharray="2 2" stroke-width="1" />
-        <text x="${px + pw / 2}" y="${py + ph / 2 + 3}" text-anchor="middle" font-size="7.5" font-weight="bold" fill="#00639b">
-          Fresado ${cop.widthMm}x${cop.heightMm}x${cop.depthMm}mm
-        </text>
+        <g data-op-id="${cop.id}" data-op-kind="custom" style="cursor: pointer;">
+          <rect x="${px}" y="${py}" width="${pw}" height="${ph}" rx="3" fill="#00639b" fill-opacity="0.2" stroke="#00639b" stroke-width="1.5" />
+          <line x1="${originX}" y1="${py + ph / 2}" x2="${px}" y2="${py + ph / 2}" stroke="#747775" stroke-dasharray="2 2" stroke-width="1" />
+          <line x1="${px + pw / 2}" y1="${datumY}" x2="${px + pw / 2}" y2="${py + ph}" stroke="#747775" stroke-dasharray="2 2" stroke-width="1" />
+          <text x="${px + pw / 2}" y="${py + ph / 2 + 3}" text-anchor="middle" font-size="7.5" font-weight="bold" fill="#00639b">
+            Fresado ${cop.widthMm}x${cop.heightMm}x${cop.depthMm}mm
+          </text>
+        </g>
       `);
     }
   }
@@ -631,8 +709,10 @@ export function renderPieceMachiningSvg(
     const calloutCenterY = boxTopY + boxH / 2;
     const needsLeader = Math.hypot(calloutX - hx, calloutCenterY - hy) > r + boxH;
 
+    const hitRadius = Math.max(r + 6, DEFAULT_UI_CONFIG.machiningOperationHitRadiusPx ?? 14);
     svgParts.push(`
-      <g>
+      <g data-op-id="${op.id}" data-op-kind="drill" style="cursor: pointer;">
+        <circle cx="${hx}" cy="${hy}" r="${hitRadius}" fill="transparent" />
         ${needsLeader ? `<line x1="${hx}" y1="${hy}" x2="${calloutX}" y2="${calloutCenterY}" stroke="var(--md-sys-color-outline, #747775)" stroke-width="0.9" stroke-dasharray="2 2" />` : ''}
         <rect x="${calloutX - boxW / 2}" y="${boxTopY}" width="${boxW}" height="${boxH}" rx="3" fill="var(--md-sys-color-surface-container, #ffffff)" stroke="${op.isThrough ? 'var(--md-sys-color-primary, #0b57d0)' : 'var(--md-sys-color-outline, #c4c7c5)'}" stroke-width="${op.isThrough ? '1.2' : '0.8'}" />
         <text x="${calloutX}" y="${textY}" text-anchor="middle" font-size="${calloutFontSize}" font-weight="bold" fill="${op.isThrough ? 'var(--md-sys-color-primary, #0b57d0)' : 'var(--md-sys-color-on-surface, #1f1f1f)'}">
@@ -764,13 +844,17 @@ export function renderPieceMachiningSvg(
     }
     placedEdgeLabels.push(getBox(labelX, labelY));
 
+    const edgeHitR = Math.max(r + 6, DEFAULT_UI_CONFIG.machiningOperationHitRadiusPx ?? 14);
     svgParts.push(`
       <!-- Edge drill hole: ${op.faceId} -->
-      <rect x="${rectX}" y="${rectY}" width="${rectW}" height="${rectH}" rx="1.5" fill="#ba1a1a" fill-opacity="0.2" stroke="#ba1a1a" stroke-width="1.2" stroke-dasharray="2 2" />
-      <circle cx="${hx}" cy="${hy}" r="${r}" fill="#ba1a1a" />
-      <text x="${labelX}" y="${labelY}" text-anchor="${textAnchor}" font-size="${edgeLabelFontSize}" font-weight="bold" fill="#ba1a1a">
-        ${edgeText}
-      </text>
+      <g data-op-id="${op.id}" data-op-kind="edge" style="cursor: pointer;">
+        <circle cx="${hx}" cy="${hy}" r="${edgeHitR}" fill="transparent" />
+        <rect x="${rectX}" y="${rectY}" width="${rectW}" height="${rectH}" rx="1.5" fill="#ba1a1a" fill-opacity="0.2" stroke="#ba1a1a" stroke-width="1.2" stroke-dasharray="2 2" />
+        <circle cx="${hx}" cy="${hy}" r="${r}" fill="#ba1a1a" />
+        <text x="${labelX}" y="${labelY}" text-anchor="${textAnchor}" font-size="${edgeLabelFontSize}" font-weight="bold" fill="#ba1a1a">
+          ${edgeText}
+        </text>
+      </g>
     `);
   }
 

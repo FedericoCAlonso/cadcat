@@ -1,10 +1,12 @@
-import { useState, useMemo, useEffect, type ReactElement } from 'react';
+import { useState, useMemo, useEffect, useRef, type ReactElement } from 'react';
 import {
   renderPieceMachiningSvg,
   getFaceSemanticLabel,
   type PieceMachiningSheet,
 } from '../resolver';
+import { DEFAULT_UI_CONFIG } from '../config';
 import { usePanZoom } from './usePanZoom';
+import { useOneHandDevice } from './useOneHandDevice';
 import { translatePieceRole } from './localization';
 import { AssemblyDiagramModal } from './AssemblyDiagramModal';
 
@@ -29,6 +31,15 @@ export function MachiningSheetView({
 }: MachiningSheetViewProps): ReactElement {
   const [activeFace, setActiveFace] = useState<'face-A' | 'face-B'>('face-A');
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const isMobileLayout = useOneHandDevice();
+  const [activeMobileSheet, setActiveMobileSheet] = useState<'none' | 'view' | 'cotas'>('none');
+  const [selectedOp, setSelectedOp] = useState<{
+    id: string;
+    title: string;
+    cotaText: string;
+    metaText: string;
+  } | null>(null);
+  const tapStartRef = useRef<{ x: number; y: number } | null>(null);
   const panZoom = usePanZoom({ minZoom: 0.4, maxZoom: 5.0, zoomStep: 1.25 });
   const { resetView } = panZoom;
 
@@ -37,6 +48,7 @@ export function MachiningSheetView({
 
   const activeSheetId = activeSheet?.pieceId;
   useEffect(() => {
+    setSelectedOp(null);
     resetView();
   }, [activeSheetId, activeFace, resetView]);
 
@@ -66,8 +78,104 @@ export function MachiningSheetView({
       ? activeSheet.faceAOperations
       : activeSheet.faceBOperations;
 
+  const activeCustomOps = (activeSheet.customOperations ?? []).filter(
+    (op) => op.faceType === activeFace && op.kind !== 'drill',
+  );
+  const totalMobileCotas = activeOps.length + activeSheet.edgeOperations.length + activeCustomOps.length;
+
+  const handleSvgTapInspect = (target: EventTarget | null) => {
+    const el = target instanceof Element ? target.closest('[data-op-id]') : null;
+    const opId = el?.getAttribute('data-op-id');
+    if (!opId) {
+      setSelectedOp(null);
+      return;
+    }
+
+    const faceOp = activeOps.find((o) => o.id === opId);
+    if (faceOp) {
+      setSelectedOp({
+        id: faceOp.id,
+        title: faceOp.description,
+        cotaText: `X: ${faceOp.distFromLeftMm} mm | Y: ${faceOp.distFromBottomMm} mm`,
+        metaText: `Ø${faceOp.diameterMm} × ${faceOp.depthMm} mm (${faceOp.isThrough ? 'Pasante' : 'Ciego'}) • Der: ${faceOp.distFromRightMm} | Sup: ${faceOp.distFromTopMm} mm`,
+      });
+      return;
+    }
+
+    const edgeOp = activeSheet.edgeOperations.find((o) => o.id === opId);
+    if (edgeOp) {
+      const cota =
+        edgeOp.faceId.toLowerCase().includes('left') || edgeOp.faceId.toLowerCase().includes('right')
+          ? `Y = ${edgeOp.yMm} mm`
+          : `X = ${edgeOp.xMm} mm`;
+      setSelectedOp({
+        id: edgeOp.id,
+        title: `${edgeOp.description} (Canto)`,
+        cotaText: cota,
+        metaText: `Ø${edgeOp.diameterMm} × ${edgeOp.depthMm} mm • X: ${edgeOp.xMm} | Y: ${edgeOp.yMm} mm`,
+      });
+      return;
+    }
+
+    const customOp = activeCustomOps.find((o) => o.id === opId);
+    if (customOp) {
+      let cotaText = '';
+      let title: string = customOp.kind;
+      if (customOp.kind === 'groove') {
+        title = `Ranura (${customOp.axis.toUpperCase()})`;
+        cotaText = `${customOp.axis === 'x' ? 'Y' : 'X'} = ${customOp.offsetMm} mm (${customOp.widthMm}×${customOp.depthMm} mm)`;
+      } else if (customOp.kind === 'rebate') {
+        const edgeLabels: Record<string, string> = {
+          top: 'Superior',
+          bottom: 'Inferior',
+          left: 'Izquierdo',
+          right: 'Derecho',
+        };
+        title = `Rebaje (${edgeLabels[customOp.edge] ?? customOp.edge})`;
+        cotaText = `${customOp.widthMm} × ${customOp.depthMm} mm`;
+      } else if (customOp.kind === 'cutout') {
+        title = 'Fresado / Calado';
+        cotaText = `X: ${customOp.xMm} mm | Y: ${customOp.yMm} mm (${customOp.widthMm}×${customOp.heightMm}×${customOp.depthMm} mm)`;
+      }
+      setSelectedOp({
+        id: customOp.id,
+        title,
+        cotaText,
+        metaText: activeFace === 'face-A' ? 'Cara A' : 'Cara B',
+      });
+    }
+  };
+
   return (
-    <section aria-labelledby="machining-heading" className="m3-card machining-sheet-card">
+    <section aria-labelledby="machining-heading" className={`m3-card machining-sheet-card ${isMobileLayout ? 'machining-sheet-card--mobile' : ''}`}>
+      {/* Mobile Compact Top Bar (Piece Selector + Cara Toggle + Fullscreen) */}
+      {isMobileLayout && (
+        <div className="machining-sheet-mobile-topbar">
+          <select
+            className="m3-select"
+            value={activeSheet.pieceId}
+            onChange={(e) => onSelectPiece(e.target.value)}
+            aria-label="Seleccionar pieza"
+            style={{ flex: 1, minWidth: 0, minHeight: '48px', fontSize: '0.88rem' }}
+          >
+            {sheets.map((s) => (
+              <option key={s.pieceId} value={s.pieceId}>
+                {translatePieceRole(s.role)} ({s.dimensionsMm.width}×{s.dimensionsMm.height})
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="m3-btn m3-btn--small m3-btn--tonal"
+            onClick={() => setActiveFace(activeFace === 'face-A' ? 'face-B' : 'face-A')}
+            aria-label="Cambiar entre Cara A y Cara B"
+            style={{ minHeight: '48px', whiteSpace: 'nowrap', fontWeight: 700 }}
+          >
+            {activeFace === 'face-A' ? 'Cara A 🔄' : 'Cara B 🔄'}
+          </button>
+        </div>
+      )}
+
       {/* 1. Header (Read-Only Title & Subtitle) */}
       <div className="m3-card__header">
         <div>
@@ -139,7 +247,8 @@ export function MachiningSheetView({
         onTouchMove={panZoom.handleTouchMove}
         onTouchEnd={panZoom.handleTouchEnd}
         onPointerDown={(e) => {
-          if (panZoom.zoom > 1 || e.pointerType === 'mouse') {
+          tapStartRef.current = { x: e.clientX, y: e.clientY };
+          if (panZoom.zoom > 1 || e.pointerType === 'mouse' || isMobileLayout) {
             panZoom.startPan(e.clientX, e.clientY);
           }
         }}
@@ -148,8 +257,15 @@ export function MachiningSheetView({
             panZoom.updatePan(e.clientX, e.clientY);
           }
         }}
-        onPointerUp={() => {
+        onPointerUp={(e) => {
           if (panZoom.isPanning) panZoom.endPan();
+          if (isMobileLayout && tapStartRef.current) {
+            const dist = Math.hypot(e.clientX - tapStartRef.current.x, e.clientY - tapStartRef.current.y);
+            tapStartRef.current = null;
+            if (dist <= (DEFAULT_UI_CONFIG.machiningCanvasTapThresholdPx ?? 8)) {
+              handleSvgTapInspect(e.target);
+            }
+          }
         }}
         onPointerLeave={() => {
           if (panZoom.isPanning) panZoom.endPan();
@@ -665,6 +781,209 @@ export function MachiningSheetView({
           </div>
         );
       })()}
+
+      {isMobileLayout && (
+        <>
+          {selectedOp && activeMobileSheet === 'none' && (
+            <div className="machining-mobile-inspector-card" role="region" aria-label="Cotas de perforación seleccionada">
+              <div className="machining-mobile-inspector-card__header">
+                <strong>{selectedOp.title}</strong>
+                <button
+                  type="button"
+                  className="m3-btn m3-btn--text"
+                  onClick={() => setSelectedOp(null)}
+                  aria-label="Cerrar detalle"
+                  style={{ minHeight: '40px', minWidth: '40px', padding: '0 0.4rem' }}
+                >
+                  ✕
+                </button>
+              </div>
+              <div className="machining-mobile-inspector-card__body">
+                <span className="cota-badge">{selectedOp.cotaText}</span>
+                <span style={{ fontSize: '0.8rem', color: 'var(--md-sys-color-on-surface-variant)' }}>
+                  {selectedOp.metaText}
+                </span>
+              </div>
+            </div>
+          )}
+
+          <div className="machining-sheet-mobile-actions" role="toolbar" aria-label="Herramientas de plano de mecanizado">
+            <button
+              type="button"
+              className="m3-btn m3-btn--filled"
+              onClick={() => setActiveMobileSheet('cotas')}
+              style={{ minHeight: '48px', flex: 1, fontWeight: 700 }}
+            >
+              📊 Cotas ({totalMobileCotas})
+            </button>
+            <button
+              type="button"
+              className="m3-btn m3-btn--tonal"
+              onClick={() => setActiveMobileSheet('view')}
+              style={{ minHeight: '48px', flex: 1, fontWeight: 600 }}
+            >
+              ⚙️ Vista
+            </button>
+            <button
+              type="button"
+              className="m3-btn m3-btn--outlined"
+              onClick={() => setIsModalOpen(true)}
+              style={{ minHeight: '48px', flex: '0 0 auto', padding: '0 0.85rem', fontWeight: 600 }}
+            >
+              🔍 Ampliar
+            </button>
+          </div>
+
+          {activeMobileSheet !== 'none' && (
+            <div
+              className="machining-mobile-sheet-overlay"
+              onClick={() => setActiveMobileSheet('none')}
+              role="dialog"
+              aria-modal="true"
+              aria-label={activeMobileSheet === 'view' ? 'Configuración de vista y exportación' : 'Listado completo de cotas'}
+            >
+              <div className="machining-mobile-sheet" onClick={(e) => e.stopPropagation()}>
+                <div className="machining-mobile-sheet__header">
+                  <h4 style={{ margin: 0, fontSize: '1rem' }}>
+                    {activeMobileSheet === 'view' ? '⚙️ Vista y Exportación' : `📊 Cotas de la Pieza (${totalMobileCotas})`}
+                  </h4>
+                  <button
+                    type="button"
+                    className="m3-btn m3-btn--tonal"
+                    onClick={() => setActiveMobileSheet('none')}
+                    aria-label="Cerrar panel"
+                    style={{ minHeight: '44px', minWidth: '44px' }}
+                  >
+                    ✕
+                  </button>
+                </div>
+                <div className="machining-mobile-sheet__body">
+                  {activeMobileSheet === 'view' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                      <div className="m3-catalog-card">
+                        <div className="m3-catalog-card-row">
+                          <span>Pieza:</span>
+                          <strong>{translatePieceRole(activeSheet.role)}</strong>
+                        </div>
+                        <div className="m3-catalog-card-row">
+                          <span>Medidas Finales:</span>
+                          <strong>{`${activeSheet.dimensionsMm.width} × ${activeSheet.dimensionsMm.height} × ${activeSheet.dimensionsMm.thickness} mm`}</strong>
+                        </div>
+                        <div className="m3-catalog-card-row">
+                          <span>Medidas de Corte:</span>
+                          <strong>{`${activeSheet.cutDimensionsMm.width} × ${activeSheet.cutDimensionsMm.height} mm`}</strong>
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                        <button type="button" className="m3-btn m3-btn--tonal" style={{ minHeight: '48px', minWidth: '48px' }} onClick={panZoom.zoomOut}>
+                          ➖
+                        </button>
+                        <button type="button" className="m3-btn m3-btn--outlined" style={{ minHeight: '48px' }} onClick={panZoom.resetView}>
+                          ↺ {Math.round(panZoom.zoom * 100)}%
+                        </button>
+                        <button type="button" className="m3-btn m3-btn--tonal" style={{ minHeight: '48px', minWidth: '48px' }} onClick={panZoom.zoomIn}>
+                          ➕
+                        </button>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="m3-btn m3-btn--filled"
+                          style={{ minHeight: '48px', flex: 1 }}
+                          onClick={() => {
+                            onExportPdf(activeSheet.pieceId);
+                            setActiveMobileSheet('none');
+                          }}
+                        >
+                          📄 PDF Pieza
+                        </button>
+                        {onExportDxf && (
+                          <button
+                            type="button"
+                            className="m3-btn m3-btn--tonal"
+                            style={{ minHeight: '48px', flex: 1 }}
+                            onClick={() => {
+                              onExportDxf(activeSheet.pieceId);
+                              setActiveMobileSheet('none');
+                            }}
+                          >
+                            📐 DXF CNC
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {activeMobileSheet === 'cotas' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                      {totalMobileCotas === 0 ? (
+                        <p style={{ margin: 0, fontSize: '0.85rem' }}>No hay operaciones en esta cara.</p>
+                      ) : (
+                        <>
+                          {activeOps.map((op, idx) => (
+                            <div key={op.id} className="m3-catalog-card">
+                              <div className="m3-catalog-card-header">
+                                <strong>#{idx + 1} {op.description}</strong>
+                                <span className="m3-badge m3-badge--neutral">Ø{op.diameterMm} mm</span>
+                              </div>
+                              <div className="m3-catalog-card-row">
+                                <span className="cota-badge">X: {op.distFromLeftMm} mm | Y: {op.distFromBottomMm} mm</span>
+                                <span style={{ fontSize: '0.8rem' }}>{op.depthMm} mm ({op.isThrough ? 'Pasante' : 'Ciego'})</span>
+                              </div>
+                            </div>
+                          ))}
+                          {activeSheet.edgeOperations.map((op, idx) => (
+                            <div key={op.id} className="m3-catalog-card">
+                              <div className="m3-catalog-card-header">
+                                <strong>Canto #{idx + 1} {op.description}</strong>
+                                <span className="m3-badge m3-badge--neutral">Ø{op.diameterMm} mm</span>
+                              </div>
+                              <div className="m3-catalog-card-row">
+                                <span className="cota-badge">X: {op.xMm} mm | Y: {op.yMm} mm</span>
+                                <span style={{ fontSize: '0.8rem' }}>Prof: {op.depthMm} mm</span>
+                              </div>
+                            </div>
+                          ))}
+                          {activeCustomOps.map((cop, idx) => {
+                            const label =
+                              cop.kind === 'groove'
+                                ? `Ranura (${cop.axis.toUpperCase()})`
+                                : cop.kind === 'rebate'
+                                  ? `Rebaje (${cop.edge})`
+                                  : cop.kind === 'cutout'
+                                    ? 'Fresado / Calado'
+                                    : cop.kind;
+                            const cota =
+                              cop.kind === 'groove'
+                                ? `${cop.axis === 'x' ? 'Y' : 'X'} = ${cop.offsetMm} mm`
+                                : cop.kind === 'cutout'
+                                  ? `X: ${cop.xMm} mm | Y: ${cop.yMm} mm`
+                                  : cop.kind === 'rebate'
+                                    ? `${cop.widthMm} × ${cop.depthMm} mm`
+                                    : '—';
+                            return (
+                              <div key={cop.id} className="m3-catalog-card">
+                                <div className="m3-catalog-card-header">
+                                  <strong>Especial #{idx + 1} {label}</strong>
+                                </div>
+                                <div className="m3-catalog-card-row">
+                                  <span className="cota-badge">{cota}</span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </>
+      )}
 
       {isModalOpen && (
         <AssemblyDiagramModal

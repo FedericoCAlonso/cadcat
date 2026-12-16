@@ -1,6 +1,8 @@
 import 'fake-indexeddb/auto';
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderToString } from 'react-dom/server';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
 import { MachiningEditorModal } from '../src/ui/MachiningEditorModal';
 import type { ResolvedPieceWithCutSize } from '../src/resolver';
 import type { CustomPieceOperation } from '../src/model';
@@ -126,5 +128,92 @@ describe('MachiningEditorModal Component (Point 8)', () => {
     );
 
     expect(html).toBe('');
+  });
+
+  describe('Mobile Canvas-First Interaction', () => {
+    let container: HTMLDivElement | null = null;
+    let root: Root | null = null;
+    const origMatchMedia = window.matchMedia;
+    const origInnerWidth = window.innerWidth;
+
+    afterEach(async () => {
+      if (root) {
+        await act(async () => {
+          root?.unmount();
+        });
+        root = null;
+      }
+      if (container) {
+        container.remove();
+        container = null;
+      }
+      window.matchMedia = origMatchMedia;
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: origInnerWidth });
+    });
+
+    it('renders mobile thumb-zone actions, opens Vista sheet, and inspects tapped operation without accidental placement', async () => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+      window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+        matches: query.includes('max-width') || query.includes('coarse'),
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }));
+
+      const onAdd = vi.fn();
+      container = document.createElement('div');
+      document.body.appendChild(container);
+      root = createRoot(container);
+
+      await act(async () => {
+        root!.render(
+          <MachiningEditorModal
+            piece={mockPiece}
+            customOperations={mockOperations}
+            onAddOperation={onAdd}
+            onRemoveOperation={vi.fn()}
+            onClose={vi.fn()}
+          />,
+        );
+      });
+
+      // Bottom 3-button bar present
+      expect(container.textContent).toContain('➕ Mecanizar');
+      expect(container.textContent).toContain('📊 Cotas');
+      expect(container.textContent).toContain('⚙️ Vista');
+
+      // Open ⚙️ Vista bottom sheet
+      const vistaBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('⚙️ Vista'),
+      );
+      expect(vistaBtn).toBeDefined();
+      await act(async () => {
+        vistaBtn!.click();
+      });
+      expect(container.textContent).toContain('⚙️ Configuración de Vista');
+      expect(container.textContent).toContain('Esquina de Referencia (Datum 0,0)');
+
+      // Close sheet
+      const closeSheetBtn = container.querySelector('button[aria-label="Cerrar panel"]') as HTMLButtonElement;
+      await act(async () => {
+        closeSheetBtn.click();
+      });
+
+      // Tapping an operation in navigate mode selects it without adding a new operation
+      const opGroup = container.querySelector('[data-op-id="drill-1"]');
+      expect(opGroup).not.toBeNull();
+      await act(async () => {
+        opGroup!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 100, clientY: 100 }));
+        opGroup!.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 100, clientY: 100 }));
+      });
+      expect(onAdd).not.toHaveBeenCalled();
+      expect(container.textContent).toContain('X: 50 mm | Y: 100 mm');
+      expect(container.textContent).toContain('Ø8 mm');
+      expect(container.textContent).toContain('🗑️ Eliminar operación');
+    });
   });
 });
